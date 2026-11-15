@@ -1,5 +1,7 @@
 # FO4 RTX Remix Plugin
 
+# This repository is out of date. A new version is being developed and tested here: https://discord.gg/aPuP2QpTsX
+
 An F4SE plugin for *Fallout 4* that hooks `IDXGISwapChain::Present`, extracts
 loaded scene geometry, textures, and lights from the running game, and submits
 them to the [RTX Remix](https://github.com/NVIDIAGameWorks/rtx-remix) C API for
