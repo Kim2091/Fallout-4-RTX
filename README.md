@@ -31,13 +31,13 @@ ENB, ReShade, Community Shaders and other mods that change the renderer don't wo
 
 ## Install
 
-1. Download **`FO4RTX-Setup.exe`** from the [newest release](https://github.com/Kim2091/Fallout-4-RTX/releases) and put it into an empty folder with 7 GB of free space.
+1. **[Download the setup program (FO4RTX-Setup.exe)](https://github.com/Kim2091/Fallout-4-RTX/releases/latest/download/FO4RTX-Setup.exe)** and put it into an empty folder with 7 GB of free space.
 2. Start it and pick **Vortex, or a manual install** or **Mod Organizer 2** (needs [Root Builder](https://www.nexusmods.com/skyrimspecialedition/mods/31720)). It downloads the
    four parts of the mod, checks them and makes one zip.
 3. Install that zip with your mod manager like any other mod, or extract it into the folder with `Fallout4.exe`. In Vortex, the mod type has to be **Engine Injector**.
 4. Start the game through **F4SE**. The first start compiles shaders for a minute or more. Let it finish.
 
-Windows may warn you because the program isn't signed: choose **More info**, then **Run anyway**. You can also download the four parts yourself and extract them into the game
+Windows may warn you because the program isn't signed: choose **More info**, then **Run anyway**. You can also download the four parts yourself from the [newest release](https://github.com/Kim2091/Fallout-4-RTX/releases/latest) and extract them into the game
 folder, one after the other. The `README.md` in the download has the details, tips for more speed, and the known issues.
 
 **In the game:** **Alt+X** opens the menu with the graphics presets and the upscaler. The mod's own switches are in **Host Settings**, the season too.
