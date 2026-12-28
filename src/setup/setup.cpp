@@ -1,10 +1,11 @@
 // FO4RTX-Setup.exe: checks the downloaded parts of a release, downloads the missing ones when the release has a direct address, and joins them into one
 // zip laid out for Vortex (or a manual install) or for Mod Organizer 2 with Root Builder. The packed files are copied as they are, so nothing is
 // compressed again. The parts are listed in parts.txt, which the build puts into the program (docs/setup-program.md).
-// Without a window, for tests and scripts: FO4RTX-Setup.exe /make vortex|mo2 [/parts <folder>] [/out <folder>], exit code 0 when the zip was made.
+// Without a window, for tests and scripts: /make vortex|mo2 [/parts <folder>] [/out <folder>], /check <zip>, /version. Exit code 0 when all is well.
 #include <windows.h>
 #include <bcrypt.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <winhttp.h>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "resource.h"
+#include "version.h"
 
 namespace {
 
@@ -32,15 +34,25 @@ struct Part {
   std::string sha256;
 };
 
+struct Made {
+  std::string name;  // "vortex" or "mo2"
+  uint64_t size = 0;
+  std::string sha256;
+};
+
 struct Release {
   std::wstring zipName;  // the start of the finished zip's name
   std::wstring page;     // where a person downloads the parts
   std::wstring direct;   // address in front of a part's name, empty when the program cannot download by itself
   std::vector<Part> parts;
+  std::vector<Made> made;  // what the finished zips have to be: the same parts always give the same zip
 };
 
 struct Failure : std::runtime_error { using std::runtime_error::runtime_error; };
+struct ConnectionLost : Failure { using Failure::Failure; };  // worth another try
 struct Cancelled {};
+
+constexpr const wchar_t* kReportName = L"FO4RTX-Setup-report.txt";
 
 std::atomic<bool> g_cancel{false};
 
@@ -58,7 +70,8 @@ std::string narrow(const std::wstring& w) {
   return s;
 }
 
-// The list inside the program: "zip <name>", "page <address>", "direct <address>", "part <name> <bytes> <sha256>".
+// The list inside the program: "zip <name>", "page <address>", "direct <address>", "part <name> <bytes> <sha256>",
+// "made vortex|mo2 <bytes> <sha256>".
 Release readRelease() {
   const HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_PARTS), RT_RCDATA);
   const HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
@@ -76,16 +89,25 @@ Release readRelease() {
     if (key == "zip") r.zipName = widen(value);
     else if (key == "page") r.page = widen(value);
     else if (key == "direct") r.direct = widen(value);
-    else if (key == "part") {
+    else if (key == "part" || key == "made") {
       char name[256] = {}, sha[65] = {};
       unsigned long long size = 0;
       if (sscanf_s(value.c_str(), "%255s %llu %64s", name, unsigned(sizeof(name)), &size, sha, unsigned(sizeof(sha))) != 3 || strlen(sha) != 64)
         throw Failure("The list of parts in this program cannot be read.");
-      r.parts.push_back({widen(name), size, sha});
+      if (key == "made") r.made.push_back({name, size, sha});
+      else r.parts.push_back({widen(name), size, sha});
     }
   }
   if (r.zipName.empty() || r.parts.empty()) throw Failure("The list of parts in this program is empty.");
   return r;
+}
+
+// "Access is denied. (Windows error 5)"
+std::string windowsError(DWORD code) {
+  wchar_t text[512] = {};
+  DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, text, 512, nullptr);
+  while (n && (text[n - 1] == L'\r' || text[n - 1] == L'\n' || text[n - 1] == L' ')) text[--n] = 0;
+  return narrow(text) + (n ? " " : "") + "(Windows error " + std::to_string(code) + ")";
 }
 
 class File {
@@ -93,7 +115,7 @@ public:
   File(const std::wstring& path, bool write, bool append = false) : m_path(path) {
     m_handle = CreateFileW(path.c_str(), write ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, nullptr,
                            write ? (append ? OPEN_ALWAYS : CREATE_ALWAYS) : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (m_handle == INVALID_HANDLE_VALUE) throw Failure("Cannot open " + narrow(path) + " (Windows error " + std::to_string(GetLastError()) + ").");
+    if (m_handle == INVALID_HANDLE_VALUE) throw Failure("Cannot open " + narrow(path) + ": " + windowsError(GetLastError()));
     if (append) seek(size());
   }
   ~File() { close(); }
@@ -111,11 +133,11 @@ public:
   void seek(uint64_t to) {
     LARGE_INTEGER n;
     n.QuadPart = LONGLONG(to);
-    if (!SetFilePointerEx(m_handle, n, nullptr, FILE_BEGIN)) throw Failure("Cannot read " + narrow(m_path) + ".");
+    if (!SetFilePointerEx(m_handle, n, nullptr, FILE_BEGIN)) throw Failure("Cannot read " + narrow(m_path) + ": " + windowsError(GetLastError()));
   }
   size_t readSome(void* to, size_t n) {
     DWORD got = 0;
-    if (!ReadFile(m_handle, to, DWORD(n), &got, nullptr)) throw Failure("Cannot read " + narrow(m_path) + ".");
+    if (!ReadFile(m_handle, to, DWORD(n), &got, nullptr)) throw Failure("Cannot read " + narrow(m_path) + ": " + windowsError(GetLastError()));
     return got;
   }
   void read(void* to, size_t n) {
@@ -123,14 +145,78 @@ public:
   }
   void write(const void* from, size_t n) {
     DWORD put = 0;
-    if (!WriteFile(m_handle, from, DWORD(n), &put, nullptr) || put != n)
-      throw Failure(GetLastError() == ERROR_DISK_FULL ? "The drive is full." : "Cannot write " + narrow(m_path) + ".");
+    if (!WriteFile(m_handle, from, DWORD(n), &put, nullptr) || put != n) {
+      const DWORD error = GetLastError();
+      throw Failure(error == ERROR_DISK_FULL ? "The drive is full." : "Cannot write " + narrow(m_path) + ": " + windowsError(error));
+    }
+  }
+  // Everything has to be on the drive, not only in memory.
+  void flush() {
+    if (!FlushFileBuffers(m_handle)) throw Failure("Cannot write " + narrow(m_path) + ": " + windowsError(GetLastError()));
   }
 
 private:
   std::wstring m_path;
   HANDLE m_handle = INVALID_HANDLE_VALUE;
 };
+
+std::wstring programFolder() {
+  std::wstring path(32768, L'\0');
+  path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
+  return path.substr(0, path.find_last_of(L'\\'));
+}
+
+// The report a person can send when something goes wrong: a text file beside this program, or in the temp folder when that one cannot be written.
+// The name of the person's own folder is left out.
+std::wstring g_report;
+
+void report(const std::string& line) {
+  if (g_report.empty()) return;
+  std::string text = line;
+  wchar_t home[MAX_PATH] = {};
+  if (const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH); n > 3 && n < MAX_PATH) {
+    const std::string own = narrow(home);
+    for (size_t at; (at = text.find(own)) != std::string::npos;) text.replace(at, own.size(), "<my folder>");
+  }
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  char stamp[40];
+  sprintf_s(stamp, "%04u-%02u-%02u %02u:%02u:%02u  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  text = stamp + text + "\r\n";
+  const HANDLE f = CreateFileW(g_report.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return;
+  DWORD put = 0;
+  WriteFile(f, text.data(), DWORD(text.size()), &put, nullptr);
+  CloseHandle(f);
+}
+
+void startReport() {
+  wchar_t temp[MAX_PATH + 1] = {};
+  GetTempPathW(MAX_PATH, temp);
+  for (const std::wstring& path : {programFolder() + L"\\" + kReportName, std::wstring(temp) + kReportName}) {
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) continue;
+    // Earlier tries stay in the report, up to a size that fits into a message.
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(f, &size) && size.QuadPart > (256 << 10)) SetEndOfFile(f);
+    CloseHandle(f);
+    g_report = path;
+    break;
+  }
+  DWORD bytes = 64;
+  wchar_t build[32] = L"?";
+  RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &bytes);
+  report(std::string("---- FO4RTX-Setup ") + SETUP_VERSION + ", Windows build " + narrow(build));
+}
+
+void reportFolder(const std::wstring& folder) {
+  wchar_t root[MAX_PATH + 1] = {}, system[32] = {};
+  ULARGE_INTEGER free{};
+  GetVolumePathNameW(folder.c_str(), root, MAX_PATH);
+  GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, nullptr, system, 32);
+  GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr);
+  report("Folder " + narrow(folder) + " on a " + narrow(system) + " drive (type " + std::to_string(GetDriveTypeW(root)) + "), " + std::to_string(free.QuadPart / 1000000) + " MB free");
+}
 
 constexpr size_t kBlock = 4u << 20;
 using Progress = std::function<void(uint64_t done, uint64_t total)>;
@@ -139,29 +225,59 @@ void checkCancel() {
   if (g_cancel) throw Cancelled{};
 }
 
+class Sha256 {
+public:
+  Sha256() {
+    if (BCryptOpenAlgorithmProvider(&m_algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 || BCryptCreateHash(m_algorithm, &m_hash, nullptr, 0, nullptr, 0, 0) < 0) {
+      close();
+      throw Failure("Windows could not start the check of the files.");
+    }
+  }
+  ~Sha256() { close(); }
+  Sha256(const Sha256&) = delete;
+  Sha256& operator=(const Sha256&) = delete;
+  void add(const void* from, size_t n) {
+    if (BCryptHashData(m_hash, static_cast<PUCHAR>(const_cast<void*>(from)), ULONG(n), 0) < 0) throw Failure("Windows could not check the files.");
+  }
+  std::string text() {
+    uint8_t digest[32];
+    if (BCryptFinishHash(m_hash, digest, sizeof(digest), 0) < 0) throw Failure("Windows could not check the files.");
+    std::string s;
+    for (uint8_t b : digest) {
+      s += "0123456789abcdef"[b >> 4];
+      s += "0123456789abcdef"[b & 15];
+    }
+    return s;
+  }
+
+private:
+  void close() {
+    if (m_hash) BCryptDestroyHash(m_hash);
+    if (m_algorithm) BCryptCloseAlgorithmProvider(m_algorithm, 0);
+  }
+  BCRYPT_ALG_HANDLE m_algorithm = nullptr;
+  BCRYPT_HASH_HANDLE m_hash = nullptr;
+};
+
+// Reads past the memory cache of Windows, so that the check sees what is really on the drive.
 std::string sha256Of(const std::wstring& path, const Progress& progress) {
-  File in(path, false);
-  BCRYPT_ALG_HANDLE algorithm = nullptr;
-  BCRYPT_HASH_HANDLE hash = nullptr;
-  if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 || BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) < 0)
-    throw Failure("Windows could not start the check of the files.");
-  std::unique_ptr<void, void (*)(void*)> closeAlgorithm(algorithm, [](void* a) { BCryptCloseAlgorithmProvider(a, 0); });
-  std::unique_ptr<void, void (*)(void*)> closeHash(hash, [](void* h) { BCryptDestroyHash(h); });
-  std::vector<uint8_t> block(kBlock);
-  const uint64_t total = in.size();
-  for (uint64_t done = 0; size_t n = in.readSome(block.data(), block.size());) {
+  const HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (f == INVALID_HANDLE_VALUE) throw Failure("Cannot open " + narrow(path) + ": " + windowsError(GetLastError()));
+  std::unique_ptr<void, void (*)(void*)> closeFile(f, [](void* h) { CloseHandle(h); });
+  // Memory from VirtualAlloc starts at a page, as reading without the cache needs it.
+  std::unique_ptr<void, void (*)(void*)> block(VirtualAlloc(nullptr, kBlock, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), [](void* m) { VirtualFree(m, 0, MEM_RELEASE); });
+  if (!block) throw Failure("Not enough memory.");
+  LARGE_INTEGER total{};
+  GetFileSizeEx(f, &total);
+  Sha256 hash;
+  for (uint64_t done = 0; done < uint64_t(total.QuadPart);) {
     checkCancel();
-    if (BCryptHashData(hash, block.data(), ULONG(n), 0) < 0) throw Failure("The check of " + narrow(path) + " failed.");
-    progress(done += n, total);
+    DWORD n = 0;
+    if (!ReadFile(f, block.get(), DWORD(kBlock), &n, nullptr) || !n) throw Failure("Cannot read " + narrow(path) + ": " + windowsError(GetLastError()));
+    hash.add(block.get(), n);
+    progress(done += n, uint64_t(total.QuadPart));
   }
-  uint8_t digest[32];
-  if (BCryptFinishHash(hash, digest, sizeof(digest), 0) < 0) throw Failure("The check of " + narrow(path) + " failed.");
-  std::string text;
-  for (uint8_t b : digest) {
-    text += "0123456789abcdef"[b >> 4];
-    text += "0123456789abcdef"[b & 15];
-  }
-  return text;
+  return hash.text();
 }
 
 uint64_t fileSize(const std::wstring& path) {
@@ -231,7 +347,9 @@ std::string placeInZip(const std::string& name, bool mo2) {
   return "Root/" + name;
 }
 
-void joinParts(const std::vector<std::wstring>& paths, const std::wstring& target, bool mo2, const Progress& progress) {
+using Say = std::function<void(const std::wstring&)>;
+
+void joinParts(const Release& release, const std::vector<std::wstring>& paths, const std::wstring& target, bool mo2, const Say& say, const Progress& progress) {
   std::vector<std::unique_ptr<File>> parts;
   std::vector<Entry> entries;
   std::set<std::string> names;
@@ -246,6 +364,7 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
       entries.push_back(std::move(e));
     }
   }
+  report("Putting " + std::to_string(entries.size()) + " files together, " + std::to_string(total + headers) + " bytes");
   if (total + headers >= 0xffffffffull || entries.size() >= 0xffffu) throw Failure("The finished zip would be too large.");
   ULARGE_INTEGER free{};
   const std::wstring folder = target.substr(0, target.find_last_of(L"\\/") + 1);
@@ -255,6 +374,11 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
   const std::wstring unfinished = target + L".unfinished";
   try {
     File out(unfinished, true);
+    Sha256 written;
+    const auto put = [&](const void* from, size_t n) {
+      out.write(from, n);
+      written.add(from, n);
+    };
     std::vector<uint8_t> block(kBlock), list;
     uint64_t done = 0, at = 0;
     for (const Entry& e : entries) {
@@ -264,7 +388,9 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
       in.seek(e.offset);
       in.read(local, sizeof(local));
       if (u32(local) != 0x04034b50u) throw Failure("A part is damaged at " + e.name + ".");
-      in.seek(uint64_t(e.offset) + 30 + u16(local + 26) + u16(local + 28));
+      const uint64_t from = uint64_t(e.offset) + 30 + u16(local + 26) + u16(local + 28);
+      if (from + e.packed > in.size()) throw Failure("A part is damaged at " + e.name + ".");
+      in.seek(from);
       // Both headers hold the same fields. Bit 11: the name is UTF-8.
       std::vector<uint8_t> fields, header;
       put16(fields, 20); put16(fields, 0x0800); put16(fields, e.method); put16(fields, e.time); put16(fields, e.date);
@@ -272,7 +398,7 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
       put32(header, 0x04034b50u);
       header.insert(header.end(), fields.begin(), fields.end());
       header.insert(header.end(), place.begin(), place.end());
-      out.write(header.data(), header.size());
+      put(header.data(), header.size());
       put32(list, 0x02014b50u); put16(list, 20);
       list.insert(list.end(), fields.begin(), fields.end());
       put16(list, 0); put16(list, 0); put16(list, 0); put32(list, 0); put32(list, uint32_t(at));
@@ -281,7 +407,7 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
         checkCancel();
         const size_t n = size_t(std::min<uint64_t>(left, block.size()));
         in.read(block.data(), n);
-        out.write(block.data(), n);
+        put(block.data(), n);
         left -= n;
         progress(done += n, total);
       }
@@ -290,10 +416,23 @@ void joinParts(const std::vector<std::wstring>& paths, const std::wstring& targe
     std::vector<uint8_t> end;
     put32(end, 0x06054b50u); put16(end, 0); put16(end, 0); put16(end, uint16_t(entries.size())); put16(end, uint16_t(entries.size()));
     put32(end, uint32_t(list.size())); put32(end, uint32_t(at)); put16(end, 0);
-    out.write(list.data(), list.size());
-    out.write(end.data(), end.size());
+    put(list.data(), list.size());
+    put(end.data(), end.size());
+    out.flush();
     out.close();
-    if (!MoveFileExW(unfinished.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) throw Failure("Cannot write " + narrow(target) + ". Is it open in another program?");
+    const std::string expected = written.text();
+    say(L"Checking the finished zip");
+    const std::string found = sha256Of(unfinished, progress);
+    report("Zip: " + std::to_string(entries.size()) + " files, " + std::to_string(fileSize(unfinished)) + " bytes, sha256 " + found);
+    if (found != expected) {
+      report("NOT the same as what was written: sha256 " + expected);
+      throw Failure("The finished zip is damaged: the drive did not keep what was written. Try a folder on another drive.");
+    }
+    for (const Made& m : release.made) {
+      if (m.name == (mo2 ? "mo2" : "vortex") && m.sha256 != found) throw Failure("The finished zip is not what it has to be. Please send us the report.");
+    }
+    if (!MoveFileExW(unfinished.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
+      throw Failure("Cannot write " + narrow(target) + ". Is it open in another program? " + windowsError(GetLastError()));
   } catch (...) {
     DeleteFileW(unfinished.c_str());
     throw;
@@ -308,7 +447,7 @@ struct HttpCloser {
 using Http = std::unique_ptr<void, HttpCloser>;
 
 // Downloads one part into the folder and goes on where an interrupted download stopped. The caller checks what arrived.
-void download(const std::wstring& address, const std::wstring& target, uint64_t size, const Progress& progress) {
+void downloadOnce(const std::wstring& address, const std::wstring& target, uint64_t size, const Progress& progress) {
   const std::wstring unfinished = target + L".unfinished";
   URL_COMPONENTS u{};
   u.dwStructSize = sizeof(u);
@@ -316,81 +455,194 @@ void download(const std::wstring& address, const std::wstring& target, uint64_t 
   u.lpszHostName = host; u.dwHostNameLength = 256;
   u.lpszUrlPath = path; u.dwUrlPathLength = 2048;
   if (!WinHttpCrackUrl(address.c_str(), 0, 0, &u)) throw Failure("The download address cannot be read.");
-  const Failure lost("The download stopped. Press the button again, and it goes on where it stopped.");
-  Http session(WinHttpOpen(L"FO4RTX-Setup", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
-  Http connection(session ? WinHttpConnect(session.get(), host, u.nPort, 0) : nullptr);
-  Http request(connection ? WinHttpOpenRequest(connection.get(), L"GET", path, nullptr, nullptr, nullptr,
-                                               u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr);
-  if (!request) throw lost;
+  const auto lost = [](const char* where) {
+    const DWORD code = GetLastError();
+    report(std::string("Connection lost while ") + where + ", WinHTTP error " + std::to_string(code));
+    return ConnectionLost("The download stopped. Check your connection and press the button again: it goes on where it stopped. You can also download the parts "
+                          "in your browser and put them into the same folder.");
+  };
+  Http session(WinHttpOpen(L"FO4RTX-Setup/" SETUP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
+  if (!session) throw lost("starting");
+  WinHttpSetTimeouts(session.get(), 30000, 30000, 30000, 60000);
+  Http connection(WinHttpConnect(session.get(), host, u.nPort, 0));
+  if (!connection) throw lost("starting");
+  Http request(WinHttpOpenRequest(connection.get(), L"GET", path, nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
+  if (!request) throw lost("starting");
   uint64_t have = fileSize(unfinished);
   if (have == UINT64_MAX || have >= size) have = 0;
   const std::wstring range = L"Range: bytes=" + std::to_wstring(have) + L"-";
-  if (!WinHttpSendRequest(request.get(), have ? range.c_str() : nullptr, have ? DWORD(-1) : 0, nullptr, 0, 0, 0) || !WinHttpReceiveResponse(request.get(), nullptr))
-    throw Failure("The download server cannot be reached. Check your connection, or download the parts by hand.");
+  if (!WinHttpSendRequest(request.get(), have ? range.c_str() : nullptr, have ? DWORD(-1) : 0, nullptr, 0, 0, 0)) throw lost("connecting");
+  if (!WinHttpReceiveResponse(request.get(), nullptr)) throw lost("waiting for the server");
   DWORD status = 0, bytes = sizeof(status);
   WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &bytes, nullptr);
-  if (status != 200 && status != 206) throw Failure("The download server answered with error " + std::to_string(status) + ". Download the parts by hand instead.");
-  if (status == 200) have = 0;
+  report("Server answered " + std::to_string(status) + ", " + std::to_string(have) + " of " + std::to_string(size) + " bytes were here already");
+  if (status == 206) {
+    // The answer has to go on exactly where the file ends: "bytes 1000-1999/2000".
+    wchar_t text[128] = {};
+    bytes = sizeof(text) - sizeof(wchar_t);
+    unsigned long long from = 0;
+    if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_RANGE, nullptr, text, &bytes, nullptr) || swscanf_s(text, L"bytes %llu", &from) != 1 || from != have) {
+      DeleteFileW(unfinished.c_str());
+      throw ConnectionLost("The download server sent the wrong piece of the file.");
+    }
+  } else if (status == 416) {
+    DeleteFileW(unfinished.c_str());
+    throw ConnectionLost("The download server could not go on with the file.");
+  } else if (status == 408 || status == 429 || status >= 500) {
+    throw ConnectionLost("The download server is busy (error " + std::to_string(status) + "). Try again later, or download the parts in your browser.");
+  } else if (status == 200) {
+    have = 0;
+  } else {
+    throw Failure("The download server answered with error " + std::to_string(status) + ". Download the parts in your browser instead.");
+  }
   {
     File out(unfinished, true, have > 0);
     std::vector<uint8_t> block(256u << 10);
     for (DWORD n = 0;;) {
       checkCancel();
-      if (!WinHttpReadData(request.get(), block.data(), DWORD(block.size()), &n)) throw lost;
+      if (!WinHttpReadData(request.get(), block.data(), DWORD(block.size()), &n)) throw lost("downloading");
       if (!n) break;
-      out.write(block.data(), n);
       have += n;
-      if (have > size) throw Failure("The file on the download server is not the expected one.");
+      if (have > size) {
+        out.close();
+        DeleteFileW(unfinished.c_str());
+        throw Failure("The file on the download server is not the expected one. Get the newest setup program from the download page.");
+      }
+      out.write(block.data(), n);
       progress(have, size);
     }
+    if (have != size) {
+      SetLastError(0);
+      throw lost("downloading, the file ended too early");
+    }
+    out.flush();
   }
-  if (have != size) throw lost;
-  if (!MoveFileExW(unfinished.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) throw Failure("Cannot write " + narrow(target) + ".");
+  if (!MoveFileExW(unfinished.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) throw Failure("Cannot write " + narrow(target) + ": " + windowsError(GetLastError()));
+}
+
+// Tries again by itself after a lost connection. Only tries that brought nothing new count, so a bad line still gets there.
+void download(const std::wstring& address, const std::wstring& target, uint64_t size, const Say& say, const std::wstring& what, const Progress& progress) {
+  const auto arrived = [&] {
+    const uint64_t n = fileSize(target + L".unfinished");
+    return n == UINT64_MAX ? 0 : n;
+  };
+  for (int failures = 0;;) {
+    const uint64_t before = arrived();
+    say(what);
+    try {
+      downloadOnce(address, target, size, progress);
+      return;
+    } catch (const ConnectionLost&) {
+      failures = arrived() > before ? 1 : failures + 1;
+      if (failures >= 5) throw;
+      say(L"The connection was lost. Trying again in a moment");
+      for (int i = 0; i < failures * 30; ++i) {
+        checkCancel();
+        Sleep(100);
+      }
+    }
+  }
 }
 
 // ---- the work, shared by the window and the command line ----
 
-using Say = std::function<void(const std::wstring&)>;
+// Before a long download: is there room for the missing parts and the zip?
+void checkSpace(const Release& release, const std::wstring& parts, const std::wstring& out, bool mo2) {
+  uint64_t missing = 0, zip = 0;
+  for (const Part& p : release.parts) {
+    zip += p.size;
+    if (fileSize(parts + L"\\" + p.name) == p.size) continue;
+    const uint64_t begun = fileSize(parts + L"\\" + p.name + L".unfinished");
+    missing += p.size - (begun == UINT64_MAX ? 0 : std::min(begun, p.size));
+  }
+  for (const Made& m : release.made) {
+    if (m.name == (mo2 ? "mo2" : "vortex")) zip = m.size;
+  }
+  const auto room = [](const std::wstring& folder, uint64_t needed) {
+    ULARGE_INTEGER free{};
+    if (!GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) || free.QuadPart >= needed) return;
+    throw Failure("Not enough free space: " + std::to_string(needed / 1000000 + 1) + " MB are needed in " + narrow(folder) + ", " +
+                  std::to_string(free.QuadPart / 1000000) + " MB are free.");
+  };
+  if (out == parts) {
+    room(out, missing + zip);
+  } else {
+    room(parts, missing);
+    room(out, zip);
+  }
+}
+
+// Is this one of the finished zips, whole and undamaged? Returns the sentence for the person; damaged zips are a Failure.
+std::wstring checkZip(const Release& release, const std::wstring& path, const Say& say, const Progress& progress) {
+  const uint64_t size = fileSize(path);
+  report("Checking the zip " + narrow(path) + ", " + (size == UINT64_MAX ? "which cannot be read" : std::to_string(size) + " bytes"));
+  if (release.made.empty()) throw Failure("This setup program does not know what the finished zip has to be.");
+  say(L"Checking the zip");
+  const std::string found = sha256Of(path, progress);
+  report("sha256 " + found);
+  for (const Made& m : release.made) {
+    if (m.sha256 != found) continue;
+    report("It is right, made for " + m.name);
+    return m.name == "mo2" ? L"This zip is fine. It is the one for Mod Organizer 2 (with Root Builder), not for Vortex."
+                           : L"This zip is fine. It is the one for Vortex or a manual install, not for Mod Organizer 2.";
+  }
+  for (const Part& p : release.parts) {
+    if (p.sha256 == found) throw Failure("This is only one of the parts, not the finished zip. Press the big button to make the zip.");
+  }
+  throw Failure("This zip is damaged, not complete, or from another version. Make it again with this program.");
+}
 
 // Returns the path of the finished zip.
 std::wstring makeZip(const Release& release, const std::wstring& parts, const std::wstring& out, bool mo2, const Say& say, const Progress& progress) {
   std::vector<std::wstring> paths;
+  report(std::string("Making the zip for ") + (mo2 ? "Mod Organizer 2" : "Vortex or a manual install"));
+  reportFolder(parts);
+  if (out != parts) reportFolder(out);
+  checkSpace(release, parts, out, mo2);
   for (size_t i = 0; i < release.parts.size(); ++i) {
     const Part& p = release.parts[i];
     const std::wstring path = parts + L"\\" + p.name, number = std::to_wstring(i + 1) + L" of " + std::to_wstring(release.parts.size());
-    const uint64_t have = fileSize(path);
-    if (have != p.size) {
-      if (release.direct.empty())
-        throw Failure(narrow(p.name) + (have == UINT64_MAX ? " is missing." : " is not complete. Download it again.") );
-      say(L"Downloading part " + number);
-      download(release.direct + p.name, path, p.size, progress);
+    for (int attempt = 1;; ++attempt) {
+      const uint64_t have = fileSize(path);
+      if (have != p.size) {
+        report(narrow(p.name) + (have == UINT64_MAX ? " is missing" : " has " + std::to_string(have) + " bytes instead of " + std::to_string(p.size)));
+        if (release.direct.empty())
+          throw Failure(narrow(p.name) + (have == UINT64_MAX ? " is missing." : " is not complete. Download it again."));
+        download(release.direct + p.name, path, p.size, say, L"Downloading part " + number, progress);
+      }
+      say(L"Checking part " + number);
+      const std::string found = sha256Of(path, progress);
+      report(narrow(p.name) + (found == p.sha256 ? " is right" : " is DAMAGED: sha256 " + found));
+      if (found == p.sha256) break;
+      // A damaged part is downloaded once more. Damaged again means that the drive, the memory or the connection is at fault.
+      if (attempt == 2 || release.direct.empty() || !DeleteFileW(path.c_str()))
+        throw Failure(narrow(p.name) + " is damaged or from another version. Delete it and download it again, or try a folder on another drive.");
     }
-    say(L"Checking part " + number);
-    if (sha256Of(path, progress) != p.sha256) throw Failure(narrow(p.name) + " is damaged or from another version. Delete it and download it again.");
     paths.push_back(path);
   }
   const std::wstring target = out + L"\\" + release.zipName + (mo2 ? L"-MO2.zip" : L"-Vortex.zip");
   say(L"Putting the zip together");
-  joinParts(paths, target, mo2, progress);
+  joinParts(release, paths, target, mo2, say, progress);
+  report("Finished: " + narrow(target));
   return target;
 }
 
 // ---- the window ----
 
 enum : UINT { WM_WORK_SAY = WM_APP + 1, WM_WORK_PROGRESS, WM_WORK_DONE };
-enum : int { ID_VORTEX = 100, ID_MO2, ID_FOLDER, ID_PAGE, ID_MAKE, ID_SHOW };
+enum : int { ID_VORTEX = 100, ID_MO2, ID_FOLDER, ID_PAGE, ID_MAKE, ID_SHOW, ID_CHECK, ID_COPY };
 
 struct Window {
-  HWND self = nullptr, intro = nullptr, vortex = nullptr, mo2 = nullptr, parts = nullptr, folder = nullptr, page = nullptr, status = nullptr, bar = nullptr, make = nullptr, show = nullptr;
+  HWND self = nullptr, intro = nullptr, vortex = nullptr, mo2 = nullptr, parts = nullptr, folder = nullptr, page = nullptr, status = nullptr, bar = nullptr, make = nullptr, show = nullptr, check = nullptr, copy = nullptr;
   HFONT font = nullptr;
   Release release;
   std::wstring where, finished;
   std::thread worker;
-  bool working = false, closing = false;
+  bool working = false, closing = false, failed = false;
 } g;
 
 struct Result {
-  std::wstring zip, error;
+  std::wstring zip, good, error;  // the finished zip, or what a check found, or what went wrong
 };
 
 int scaled(int v) { return MulDiv(v, int(GetDpiForWindow(g.self)), 96); }
@@ -418,36 +670,135 @@ void refresh() {
   const bool all = showParts(), direct = !g.release.direct.empty();
   EnableWindow(g.make, g.working || all || direct);
   SetWindowTextW(g.make, g.working ? L"Cancel" : all ? L"Make the zip" : direct ? L"Download the parts and make the zip" : L"Make the zip");
-  for (HWND c : {g.vortex, g.mo2, g.folder, g.page}) EnableWindow(c, !g.working);
+  for (HWND c : {g.vortex, g.mo2, g.folder, g.page, g.check}) EnableWindow(c, !g.working);
   ShowWindow(g.show, g.finished.empty() ? SW_HIDE : SW_SHOW);
-  if (!g.working && g.finished.empty())
+  ShowWindow(g.copy, g_report.empty() || g.working ? SW_HIDE : SW_SHOW);
+  if (!g.working && g.finished.empty() && !g.failed)
     SetWindowTextW(g.status, all ? L"All parts are here." : direct ? L"Missing parts are downloaded into the folder above."
                                  : L"Open the download page, download the missing parts into the folder above, then come back here.");
 }
 
-void startWork() {
+// Puts the report on the clipboard as a file (Discord, a mail, a folder) and as text (everything else).
+bool copyReport() {
+  std::string text;
+  try {
+    File in(g_report, false);
+    text.resize(size_t(std::min<uint64_t>(in.size(), 1u << 20)));
+    in.read(text.data(), text.size());
+  } catch (const Failure&) {
+    return false;
+  }
+  const std::wstring wide = widen(text);
+  if (!OpenClipboard(g.self)) return false;
+  EmptyClipboard();
+  const auto give = [](UINT format, const void* head, size_t headBytes, const void* body, size_t bodyBytes) {
+    const HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, headBytes + bodyBytes + 2 * sizeof(wchar_t));
+    uint8_t* to = m ? static_cast<uint8_t*>(GlobalLock(m)) : nullptr;
+    if (!to) return false;
+    if (headBytes) memcpy(to, head, headBytes);
+    memcpy(to + headBytes, body, bodyBytes);
+    GlobalUnlock(m);
+    if (SetClipboardData(format, m)) return true;
+    GlobalFree(m);
+    return false;
+  };
+  DROPFILES files{};
+  files.pFiles = sizeof(files);
+  files.fWide = TRUE;
+  const bool file = give(CF_HDROP, &files, sizeof(files), g_report.data(), g_report.size() * sizeof(wchar_t));
+  const bool words = give(CF_UNICODETEXT, nullptr, 0, wide.data(), wide.size() * sizeof(wchar_t));
+  CloseClipboard();
+  return file || words;
+}
+
+void showInFolder(const std::wstring& path) {
+  ShellExecuteW(g.self, nullptr, L"explorer.exe", (L"/select,\"" + path + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+constexpr const wchar_t* kTitle = L"Fallout 4 RTX Remix setup " SETUP_VERSION;
+constexpr const wchar_t* kCopied = L"Copied. Paste it (Ctrl+V) into a message to us on Discord.";
+
+// The window for an error. "Copy the report" leaves it open and says what to do next.
+void showError(const std::wstring& what) {
+  enum : int { COPY = 1000, SHOW };
+  const TASKDIALOG_BUTTON buttons[] = {{COPY, L"Copy the report"}, {SHOW, L"Show the report file"}};
+  TASKDIALOGCONFIG c{};
+  c.cbSize = sizeof(c);
+  c.hwndParent = g.self;
+  c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
+  c.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+  c.pszWindowTitle = kTitle;
+  c.pszMainIcon = TD_ERROR_ICON;
+  c.pszMainInstruction = L"Something went wrong";
+  c.pszContent = what.c_str();
+  if (!g_report.empty()) {
+    c.pButtons = buttons;
+    c.cButtons = 2;
+    c.nDefaultButton = COPY;
+    c.pszFooter = L"If you need help, copy the report and send it to us on Discord. It does not hold any files of yours.";
+  }
+  c.pfCallback = [](HWND h, UINT message, WPARAM w, LPARAM, LONG_PTR) -> HRESULT {
+    if (message != TDN_BUTTON_CLICKED || (w != COPY && w != SHOW)) return S_OK;
+    if (w == SHOW) showInFolder(g_report);
+    else SendMessageW(h, TDM_SET_ELEMENT_TEXT, TDE_FOOTER, LPARAM(copyReport() ? kCopied : L"The report could not be copied. Use \"Show the report file\" and send that file."));
+    return S_FALSE;  // stays open
+  };
+  if (FAILED(TaskDialogIndirect(&c, nullptr, nullptr, nullptr))) MessageBoxW(g.self, what.c_str(), kTitle, MB_ICONERROR);
+}
+
+using Work = std::function<void(Result&, const Say&, const Progress&)>;
+
+// Runs the work beside the window, keeps the computer awake for it, and turns every error into a sentence and a line in the report.
+void startWork(Work work) {
   if (g.worker.joinable()) g.worker.join();
   g_cancel = false;
   g.finished.clear();
+  g.failed = false;
   g.working = true;
-  const bool mo2 = SendMessageW(g.mo2, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  startReport();
   refresh();
-  g.worker = std::thread([mo2, release = g.release, where = g.where, window = g.self] {
-    auto* result = new Result;
+  g.worker = std::thread([work = std::move(work), window = g.self] {
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    auto result = std::make_unique<Result>();
     try {
       int last = -1;
-      result->zip = makeZip(release, where, where, mo2, [&](const std::wstring& s) { last = -1; PostMessageW(window, WM_WORK_SAY, 0, LPARAM(new std::wstring(s))); },
-                            [&](uint64_t done, uint64_t total) {
-                              const int now = total ? int(done * 1000 / total) : 0;
-                              if (now != last) PostMessageW(window, WM_WORK_PROGRESS, WPARAM(last = now), 0);
-                            });
+      work(*result, [&](const std::wstring& s) { last = -1; PostMessageW(window, WM_WORK_SAY, 0, LPARAM(new std::wstring(s))); },
+           [&](uint64_t done, uint64_t total) {
+             const int now = total ? int(done * 1000 / total) : 0;
+             if (now != last) PostMessageW(window, WM_WORK_PROGRESS, WPARAM(last = now), 0);
+           });
     } catch (const Cancelled&) {
-      result->error = L"Cancelled.";
+      report("Cancelled");
+      result->good = L"Cancelled. What was downloaded stays, and the next try goes on from there.";
+    } catch (const std::bad_alloc&) {
+      report("FAILED: not enough memory");
+      result->error = L"There is not enough free memory. Close other programs and try again.";
     } catch (const std::exception& e) {
+      report(std::string("FAILED: ") + e.what());
       result->error = widen(e.what());
     }
-    PostMessageW(window, WM_WORK_DONE, 0, LPARAM(result));
+    PostMessageW(window, WM_WORK_DONE, 0, LPARAM(result.release()));
   });
+}
+
+void startMaking() {
+  const bool mo2 = SendMessageW(g.mo2, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  startWork([mo2, release = g.release, where = g.where](Result& r, const Say& say, const Progress& progress) { r.zip = makeZip(release, where, where, mo2, say, progress); });
+}
+
+void startChecking() {
+  wchar_t path[32768] = {};
+  OPENFILENAMEW o{};
+  o.lStructSize = sizeof(o);
+  o.hwndOwner = g.self;
+  o.lpstrFilter = L"Zip files\0*.zip\0";
+  o.lpstrFile = path;
+  o.nMaxFile = 32768;
+  o.lpstrInitialDir = g.where.c_str();
+  o.lpstrTitle = L"Which zip do you want to check?";
+  o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&o)) return;
+  startWork([zip = std::wstring(path), release = g.release](Result& r, const Say& say, const Progress& progress) { r.good = checkZip(release, zip, say, progress); });
 }
 
 void chooseFolder() {
@@ -461,6 +812,7 @@ void chooseFolder() {
     if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
       g.where = path;
       g.finished.clear();
+      g.failed = false;
       CoTaskMemFree(path);
     }
     item->Release();
@@ -483,9 +835,11 @@ LRESULT CALLBACK windowProc(HWND h, UINT message, WPARAM w, LPARAM l) {
     case ID_PAGE: ShellExecuteW(h, L"open", g.release.page.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case ID_MAKE:
       if (g.working) g_cancel = true;
-      else startWork();
+      else startMaking();
       break;
-    case ID_SHOW: ShellExecuteW(h, nullptr, L"explorer.exe", (L"/select,\"" + g.finished + L"\"").c_str(), nullptr, SW_SHOWNORMAL); break;
+    case ID_SHOW: showInFolder(g.finished); break;
+    case ID_CHECK: startChecking(); break;
+    case ID_COPY: SetWindowTextW(g.status, copyReport() ? kCopied : (L"The report could not be copied. It is this file: " + g_report).c_str()); break;
     }
     return 0;
   case WM_WORK_SAY: {
@@ -502,12 +856,18 @@ LRESULT CALLBACK windowProc(HWND h, UINT message, WPARAM w, LPARAM l) {
       return 0;
     }
     g.finished = result->zip;
+    g.failed = !result->error.empty() && !g.closing;
     refresh();
     const bool mo2 = SendMessageW(g.mo2, BM_GETCHECK, 0, 0) == BST_CHECKED;
     SendMessageW(g.bar, PBM_SETPOS, result->zip.empty() ? 0 : 1000, 0);
+    if (!result->good.empty()) {
+      SetWindowTextW(g.status, result->good.c_str());
+      return 0;
+    }
     SetWindowTextW(g.status, !result->error.empty() ? result->error.c_str()
       : mo2 ? L"Finished. In Mod Organizer 2, choose \"Install a new mod from an archive\" and pick the zip. You need the Root Builder plugin. The parts can be deleted."
             : L"Finished. In Vortex, drop the zip on the Mods page, install it and deploy. For a manual install, extract it into the game folder. The parts can be deleted.");
+    if (g.failed) showError(result->error);
     return 0;
   }
   case WM_CLOSE:
@@ -535,7 +895,7 @@ int showWindow(HINSTANCE instance) {
   c.lpszClassName = L"FO4RTXSetup";
   RegisterClassW(&c);
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  g.self = CreateWindowExW(0, c.lpszClassName, L"Fallout 4 RTX Remix setup", style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, instance, nullptr);
+  g.self = CreateWindowExW(0, c.lpszClassName, kTitle, style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, instance, nullptr);
   if (!g.self) return 1;
   NONCLIENTMETRICSW metrics{};
   metrics.cbSize = sizeof(metrics);
@@ -551,12 +911,16 @@ int showWindow(HINSTANCE instance) {
   int y = 104 + list + 8;
   g.page = add(L"BUTTON", L"Open the download page", WS_TABSTOP | WS_GROUP, 20, y, 200, 30, ID_PAGE);
   g.folder = add(L"BUTTON", L"The parts are in another folder", WS_TABSTOP, 230, y, 230, 30, ID_FOLDER);
+  g.check = add(L"BUTTON", L"Check a zip", WS_TABSTOP, 470, y, 150, 30, ID_CHECK);
+  if (g.release.made.empty()) ShowWindow(g.check, SW_HIDE);
   if (g.release.page.empty()) ShowWindow(g.page, SW_HIDE);
   g.bar = add(PROGRESS_CLASSW, L"", 0, 20, y + 44, 600, 16);
   SendMessageW(g.bar, PBM_SETRANGE32, 0, 1000);
   g.status = add(L"STATIC", L"", SS_NOPREFIX, 20, y + 68, 600, 56);
   g.make = add(L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, y + 130, 290, 34, ID_MAKE);
   g.show = add(L"BUTTON", L"Show the zip", WS_TABSTOP, 320, y + 130, 140, 34, ID_SHOW);
+  g.copy = add(L"BUTTON", L"Copy the report", WS_TABSTOP, 470, y + 130, 150, 34, ID_COPY);
+  ShowWindow(g.copy, SW_HIDE);
   RECT size{0, 0, scaled(640), scaled(y + 180)};
   AdjustWindowRectExForDpi(&size, style, FALSE, 0, GetDpiForWindow(g.self));
   SetWindowPos(g.self, nullptr, 0, 0, size.right - size.left, size.bottom - size.top, SWP_NOMOVE | SWP_NOZORDER);
@@ -572,33 +936,38 @@ int showWindow(HINSTANCE instance) {
   return 0;
 }
 
-std::wstring programFolder() {
-  std::wstring path(32768, L'\0');
-  path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
-  return path.substr(0, path.find_last_of(L'\\'));
-}
-
 int commandLine(int count, wchar_t** words, const Release& release, const std::wstring& here) {
-  std::wstring kind, parts = here, out;
+  std::wstring kind, parts = here, out, check;
   for (int i = 1; i + 1 < count; i += 2) {
     const std::wstring w = words[i];
     if (w == L"/make") kind = words[i + 1];
     else if (w == L"/parts") parts = words[i + 1];
     else if (w == L"/out") out = words[i + 1];
+    else if (w == L"/check") check = words[i + 1];
   }
   const auto print = [](const std::wstring& s) {
     const std::string line = narrow(s) + "\r\n";
     DWORD n = 0;
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line.data(), DWORD(line.size()), &n, nullptr);
   };
-  if (kind != L"vortex" && kind != L"mo2") {
-    print(L"/make vortex|mo2 [/parts <folder>] [/out <folder>]");
+  if (count == 2 && std::wstring(words[1]) == L"/version") {
+    print(widen(SETUP_VERSION));
+    return 0;
+  }
+  if (check.empty() && kind != L"vortex" && kind != L"mo2") {
+    print(L"/make vortex|mo2 [/parts <folder>] [/out <folder>], /check <zip>, /version");
     return 2;
   }
   try {
+    startReport();
+    if (!check.empty()) {
+      print(checkZip(release, check, print, [](uint64_t, uint64_t) {}));
+      return 0;
+    }
     print(L"Made " + makeZip(release, parts, out.empty() ? parts : out, kind == L"mo2", print, [](uint64_t, uint64_t) {}));
     return 0;
   } catch (const std::exception& e) {
+    report(std::string("FAILED: ") + e.what());
     print(widen(e.what()));
     return 1;
   }
@@ -606,16 +975,39 @@ int commandLine(int count, wchar_t** words, const Release& release, const std::w
 
 }  // namespace
 
+// The last words of the program when it crashes: a line in the report and a window that says where it is.
+LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
+  char line[96];
+  sprintf_s(line, "CRASHED: error %08lX at +%llX", e->ExceptionRecord->ExceptionCode,
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress) - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))));
+  report(line);
+  if (g.self) MessageBoxW(nullptr, (L"The setup program crashed. Please send us this file on Discord:\n" + g_report).c_str(), kTitle, MB_ICONERROR);
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+  SetUnhandledExceptionFilter(onCrash);
   int count = 0;
   wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count);
   try {
     g.release = readRelease();
     g.where = programFolder();
   } catch (const std::exception& e) {
-    MessageBoxW(nullptr, widen(e.what()).c_str(), L"Fallout 4 RTX Remix setup", MB_ICONERROR);
+    MessageBoxW(nullptr, widen(e.what()).c_str(), kTitle, MB_ICONERROR);
     return 1;
   }
-  return words && count > 1 ? commandLine(count, words, g.release, g.where) : showWindow(instance);
+  if (words && count > 1) return commandLine(count, words, g.release, g.where);
+  // Two at once would write the same files.
+  const HANDLE only = CreateMutexW(nullptr, FALSE, L"FO4RTX-Setup-is-running");
+  if (only && GetLastError() == ERROR_ALREADY_EXISTS) {
+    MessageBoxW(nullptr, L"The setup program is already open.", kTitle, MB_ICONINFORMATION);
+    return 0;
+  }
+  // Started from inside a downloaded archive, the program sits in the temp folder, and so would everything it makes.
+  wchar_t temp[MAX_PATH + 1] = {}, whole[MAX_PATH + 1] = {};
+  if (GetTempPathW(MAX_PATH, temp) && GetLongPathNameW(temp, whole, MAX_PATH) && _wcsnicmp((g.where + L"\\").c_str(), whole, wcslen(whole)) == 0)
+    MessageBoxW(nullptr, L"This program was started from a temporary folder. Close it, put it into a folder of its own, and start it there. Otherwise the zip gets lost.",
+                kTitle, MB_ICONWARNING);
+  return showWindow(instance);
 }
