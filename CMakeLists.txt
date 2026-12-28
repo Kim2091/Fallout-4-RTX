@@ -50,6 +50,7 @@ set(REMIX_HEADER_SRC "")
 set(REMIX_HEADER_SOURCE "" CACHE FILEPATH "remix_c.h to vendor into extern/remix (empty = search siblings)")
 foreach(REMIX_CANDIDATE
         "${REMIX_HEADER_SOURCE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/public/include/remix/remix_c.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/dxvk-remix/public/include/remix/remix_c.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/../dxvk-remix/public/include/remix/remix_c.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../dxvk-remix/public/include/remix/remix_c.h"

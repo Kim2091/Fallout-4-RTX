@@ -59,7 +59,7 @@ you were, and which graphics card and processor you have.
 | [docs/projected-decals.md](docs/projected-decals.md) | Blood, bullet holes, puddles and stains |
 | [docs/weather-numos-presets.md](docs/weather-numos-presets.md) | Weathers and sky |
 | [docs/INCOMPATIBLE_MODS.md](docs/INCOMPATIBLE_MODS.md), [hook-compat.md](docs/hook-compat.md) | Working with other mods |
-| [docs/building.md](docs/building.md) | Build the plugin yourself |
+| [docs/building.md](docs/building.md) | Build the plugin and the Remix runtime yourself |
 
 ## Please support Fallout 4 RTX
 
