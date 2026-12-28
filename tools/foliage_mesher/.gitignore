@@ -1,0 +1,14 @@
+out/*
+!out/contact_sheet.png
+!out/*/
+out/*/*
+!out/*/preview.png
+staging/*
+!staging/MeshOverrides/
+staging/MeshOverrides/*
+!staging/MeshOverrides/index.txt
+!staging/MeshOverrides/manifest.json
+*.log
+__pycache__/
+summary.txt
+!out/contact_sheet_branches.png

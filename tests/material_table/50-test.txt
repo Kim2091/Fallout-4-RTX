@@ -1,0 +1,102 @@
+; Test layer for the material table parity test (not shipped). Layered over data/materials/00-base.txt,
+; then 90-test.txt. Every rule here targets a hand-written row of sample-keys.tsv.
+FORMAT = 1
+
+[class test.glob]
+coat = 0.10 0.50
+
+[class test.shape]
+fuzz              = 0.20 0.30
+fuzz.color        = albedo 0.6
+diffuse.roughness = 0.5
+
+[Class Test.Full]                    ; names are case-insensitive
+coat           = 0.5 0.1
+ramp           = 0.3 0.6
+coat.noramp    = 0.2 0.2
+coat.ior       = 1.33
+coat.color     = 0.9 0.95 1
+coat.darkening = 1
+specular       = 0.8 1.4 1 1 1
+metal.tint     = 1.0 0.85 0.55
+film           = 350 1.4
+
+[class test.rgb]
+fuzz       = 0.5 0.5
+fuzz.color = 0.2 0.3 0.4
+specular   = 0.5 0.9 0.9 0.9
+film       = 200
+
+; AND across fields: shape and mesh must both hit.
+[rule piano-mesh]
+class = test.shape
+shape = piano
+mesh  = /Furniture/Piano
+
+[rule mat-when]
+class = test.full
+mat   = setdressing\foo\qux.bgsm
+when  = specmap smooth>=0.75 !metal
+when  = speclevel<0.6 gloss.p10>=0.6
+
+[rule glossy-tiles]
+class = test.full
+tex   = buildings\tilewall0 | \subway\subtile0
+when  = specmap smooth>=0.7 !metal gloss.p10>=0.6
+
+[rule test-glob]
+class   = test.glob
+tex     = textures\test\glob\abc*def
+not.tex = ^textures\test\glob\x
+
+[rule anchor-shape]
+class = test.shape
+shape = ^endshape$
+
+[rule anchor-start]
+class = test.glob
+any   = ^textures\test\anchor\*_d.dds
+
+[rule mesh-empty]
+class = none
+tex   = \test\mesh\
+mesh  = ^$
+
+[rule mesh-any]
+class = test.rgb
+tex   = \test\mesh\
+
+[rule when-skin]
+class = none
+tex   = \test\when\
+when  = skin
+
+[rule when-two]
+class = test.shape
+tex   = \test\when\
+when  = twosided alphatest !decal
+
+[rule when-dull]
+class = test.glob
+tex   = \test\when\
+when  = specflag speclevel<0.3
+
+[rule prio-low]
+class = test.glob
+tex   = \test\prio\
+
+[rule prio-high]                     ; after prio-low in the file, but tried first
+class    = test.full
+tex      = \test\prio\
+priority = 5
+
+; Redefinition of a base rule: replaces it in its place (after the base's earlier rules).
+[rule cloth-couch]
+class = cloth.velvet
+any   = couch | sofa
+
+[material textures/setdressing/foo/bar_d.dds]
+coat = 0.4 0.2
+
+[material textures\props\foo_d.dds]
+coat = 0.9 0.9

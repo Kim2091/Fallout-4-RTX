@@ -1,0 +1,37 @@
+# Build output
+build/
+tests/hook_chain/out/
+tests/fixture_lights/out/
+tests/fill_lights/out/
+tests/window_lights/out/
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+Desktop.ini
+
+# Superpowers worktrees
+.worktrees/
+
+# Local instructions and tooling (kept user-personal, not shipped)
+.claude/
+*.code-workspace
+CLAUDE.md
+build-tracy/
+
+# Fallout4.exe index cache (tools/add_game_version.py)
+tools/game_versions/.cache/
+__pycache__/
+
+# Glass analysis pickles (tools/glass)
+tools/glass/out/
+
+# Cell viewer (tools/cell_viewer): exported game data, runs, the host build and machine paths
+tools/cell_viewer/work/
+tools/cell_viewer/host/out/
+tools/cell_viewer/local.json

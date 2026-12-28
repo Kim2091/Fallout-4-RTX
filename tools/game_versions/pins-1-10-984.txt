@@ -1,0 +1,5 @@
+# Fallout4.exe 1.10.984 (Next-Gen hotfix, May 2024): entries the matcher graded
+# "changed" but whose code is the same, checked by hand against 1.11.240, read by
+# add_game_version.py. Every other entry maps by itself (exact or moved).
+#   name  rva  evidence
+TextureArray_UploadSlice                 0x01723DA0 1.11.240 0x183F0C0 instruction for instruction (140 of 140) but for the image-relative address of the function's own jump table: entry + 0x22C in both (0x1723FCC / 0x183F2EC), a form the matcher does not mask

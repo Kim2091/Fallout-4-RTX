@@ -1,0 +1,16 @@
+; Second test layer (not shipped): deletes, class redefinition, overrides, fallback keys.
+format = 1
+delete = cloth-towel
+delete = no-such-rule                ; a warning, not an error
+
+[class cloth.rug]                    ; whole-class replacement
+fuzz = 0.90 0.90
+
+[material mat_6A9474D3CF7EFDE1]
+class = none
+
+[material textures\props\foo_d.dds]  ; later file wins over 50-test.txt
+class = test.glob
+
+[fallback]
+smooth.min = 0.75

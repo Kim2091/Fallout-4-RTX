@@ -1,0 +1,56 @@
+# Fallout4.exe 1.10.163 (pre-Next-Gen, 2019; Steam and GOG GOTY share this exe
+# layout): entries mapped by hand from 1.11.191, read by add_game_version.py.
+# The automatic matcher pairs only ~17% of functions across the compiler change,
+# so it grades these "changed" or "not found". Each was checked against the
+# 1.11.191 code: same callers / callees / strings / vtable slot and the same
+# field offsets; only register allocation and scheduling differ.
+#   name  rva  evidence
+LookupFormByID                           0x00152C90 F4SE 0.6.23 GameForms.cpp LookupFormByID
+Heap_Allocate                            0x01B0EFD0 F4SE 0.6.23 GameAPI.h Heap::Allocate
+Heap_Free                                0x01B0F2E0 F4SE 0.6.23 GameAPI.h Heap::Free
+BSLightingShaderProperty_GetRenderPasses 0x027CD790 BSLightingShaderProperty vtable slot 43
+BSWaterShaderProperty_GetRenderPasses    0x02831B10 BSWaterShaderProperty vtable slot 43
+Cell_GetWaterHeight                      0x003B4D90 same body (68 -> 67 insns, reordered loads)
+Worldspace_GetCellAt                     0x00493DF0 same body; the tail call packs the cell x/y into one arg
+BSEffectShaderProperty_GetRenderPasses   0x027CAE10 BSEffectShaderProperty vtable slot 43
+BSGeometry_Dtor                          0x01BB0CA0 stores the BSGeometry vtable, releases +0x140..+0x130, tail-calls ~NiAVObject
+FaceCustomization_Finish                 0x006938A0 the only user of FaceCustomizationDiffuse / Normals / SmoothSpec
+RenderTargetSlotOwner                    0x0384FD30 F4SE 0.6.23 BSGraphics.cpp g_renderTargetManager; rcx of the finish's target calls
+TerrainLevelRoots                        0x05A544E0 LOD setup 0x7C0EC0 fills 4 terrain level roots after the terrain root 0x5A544D0
+ObjectLevelRoots                         0x05A54500 LOD setup 0x7C0EC0 fills 4 object level roots after the object root 0x5A544D8
+ShadowSceneNode_LightsLoop               0x0281B3C0 calls vslot +0x70 per shadow light and skips it on false (as 1.11.191)
+BSShadowDirectionalLight_Setup           0x028CACC0 BSShadowDirectionalLight vtable slot 14 (+0x70)
+BSShadowParabolicLight_Setup             0x028DADD0 BSShadowParabolicLight vtable slot 14 (+0x70)
+BSShadowFrustumLight_Setup               0x028D9E40 BSShadowFrustumLight vtable slot 14 (+0x70)
+Godrays_ApplyLighting                    0x0287A480 the only user of GFSDK_GodraysLib_ApplyLighting; one caller
+Interface3D_MainScreenRender             0x00AE8780 called by 0xAE7FB0 (byte-identical to 1.11.191's caller 0xA3C890); same field offsets
+ScaleformHalA_BeginScene                 0x02149F20 D3D1x HAL vtable run 0x2EBBC10 slot 21, before EndScene 0x214C4B0 (as 1.11.191 slots 97/98)
+ScaleformHalB_BeginScene                 0x02149F60 D3D1x HAL vtable run 0x2EBBC10 slot 117 (A + 96, as 1.11.191 slot 193)
+ScaleformHalB_EndScene                   0x0214C4E0 D3D1x HAL vtable run 0x2EBBC10 slot 118 (A + 96, as 1.11.191 slot 194)
+TextureArray_UploadSlice                 0x01D37520 GetDesc on [rcx+8], then UpdateSubresource per mip with the same format table and data-wrap logic (as 1.11.191)
+RenderData_Release                       0x01D0F4B0 lock dec [rdx+0x34], frees through [rcx+0x18] at zero; callers pass rcx = RenderTargetManager 0x61E0900
+UI_ScreenSpaceMenuPass                   0x02043A80 TLS +0x9C0 = 0x42 like 1.11.191 0x1A81BB0, RTM bind 0x2043980, then menus with vfunc +0x38(2) via ForEach 0x2045C00 / 0x20452D0 (Begin 0x204D910, Display 0x210F450, End 0x204D990); 4 callers as 1.11.191
+Renderer_DeferredShadowsPass             0x028529B0 reads the shadows-enabled byte 0x38C938C, calls the sun's vslot +0x70 then the cascade cull 0x28CA7D0, and in its shadow-light loop calls vslot +0x70 and skips the light on false (as 1.11.191); .pdata primary of the chunks 0x2853779 / 0x2854589
+SetShadowsEnabledThisFrame               0x02857980 mov [0x38C938C], cl; ret: the only writer of the byte besides the scene render's clear (0x28574A0); one caller, the per-frame driver 0xD3DA62 (as 1.11.191)
+IniSettingCollection                     0x05EDB528 the Fallout4.ini collection: its getter 0x24120 creates it, bDoRadialBlur:Imagespace registers through it (0x2B4F452)
+IniPrefSettingCollection                 0x05B5BE58 the Fallout4Prefs.ini collection: its getter 0x10A0A0 creates it, iMaxFocusShadows:Display registers through it (0x2B4C322)
+SettingCollection_WriteSetting           0x01C93220 slot 3 of the INISettingCollection and INIPrefSettingCollection vtables (0x2C4A768, 0x2C55698); called per setting by WriteAll (slot 8) as 1.11.191
+FocusShadowMax                           0x067231C8 renderer init 0x284D565 copies iMaxFocusShadows:Display here; the focus-shadow add 0x2857AE0 compares the count with it (as 1.11.191)
+FocusShadowMaxDialogue                   0x067231CC the same init copies iMaxFocusShadowsDialogue:Display here; the add reads it in dialogue (as 1.11.191)
+RenderPassList_Clear                     0x027BBA60 the call on BSLightingShaderProperty::GetRenderPasses 0x27CD790's faded-out exit (lea r15,[r14+0x38]; call; jmp epilogue), as 1.11.191 0x2160F80; same body: walks +0x38, frees each 0x58-byte pass, stores 0
+MeshLodFadeTable                         0x06721948 the 48-float mesh-LOD fade table the filler 0x27D2240 writes (exterior rows +0x00/+0x30, interior +0x60/+0x90; entry 11 = -1), as 1.11.240 0x3E5DD20; same entry-to-setting map (deploy/meshlod-20261219/re/lodmap.py); 0x28E18F0 hands its two exterior rows to the LOD code
+MeshLodFade_Update                       0x027D2240 the only reader of fMeshLODFadeScalar:Display besides the display-settings apply 0xBC3910, which calls it (as 1.11.240 0x217E780 from 0xB08270); also called from renderer setup 0x27D4F90 (as 0x2180DF0); leaf, scalar x each fMeshLOD*FadeDist setting into the table, no SIMD
+BSFadeNode_UpdateLodLevel                0x027D1660 copies the level +0x11E to +0x11F, picks 1/2/3 from the distance against the table (through 0x27D1870), commits it to +0x11E / fade state +0x11D, sets flag 0x80000000 at +0x108; same body as 1.11.240 0x217DA80 (same globals fMeshLODFadeTime 0x38C4E58, same offsets)
+Interface3D_TagScreenShape               0x00AE7310 void(renderer, geometry), as 1.11.240 0xA3BD10: reads geometry +0x138 (shader property) and +0x10 (name), compares them with the renderer's names at +0x210/+0x218/+0x220/+0x228 through the BSFixedString compare 0x1B42170, sets shader flag 0xB on a material match; on a screen match calls 0xAE99B0 (only caller), which appends the geometry to the renderer's list +0x90 (count +0xA0) and sets flags 0x3C/0x37 by +0x68, what 1.11.240 does inline; called from the node visitor 0xAEB440 (as 0xA3F7D0, same vslot +0x40 / +0x20 / +0x128 / +0x132 walk), which the screen pass 0xAE8110 starts with r14 = renderer (as 0xA3CE30)
+RendMainCamera                           0x06723238 the deferred shadows pass 0x28529B0 (pinned above, as 1.11.240 0x21F4FD0) loads it 12 times at the same places as 1.11.240's 0x3E62210 (first use with edx = 1, the camera passed to each shadow light's vslot +0x70, before the render-target manager calls); FocusShadowMax + 0x70 in both builds; matcher: moved
+Rend1stPersonCamera                      0x067232F8 the first-person camera setup 0x284FCB0 (as 1.11.240 0x21F2BD0, 7 loads in each) copies the main camera's port (+0x184..+0x190) and world rotate (+0x70..) into it and hands it to the ShadowSceneNode 0x6721B70 (+0x314); RendMainCamera + 0xC0 in both builds; matcher: moved
+MenuCursorSingleton                      0x05A67210 Pick_ScreenUV 0x12C1830 (as 1.11.240 0x1087930): cmp [cursor+0x50],0, then cursor +0x24/+0x28 into WindowPointToRay 0x1BACBA0; matcher: moved
+UiBufferSize                             0x06541F70 Pick_ScreenUV 0x12C1830 converts +0 (width) and +4 (height) to floats for WindowPointToRay, as 1.11.240 0x3D87220/24; matcher votes 8:2 for it (the 2 are the +4 reads)
+PickScreenUV                             0x0380AC00 Pick_ScreenUV 0x12C1830: the only function storing the miss value 0x800000 to two adjacent floats (0x380AC00/04), and the hit's UV +0x24/+0x28 there, as 1.11.240 0x2F3B920
+PickHit                                  0x05ADC648 Pick_ScreenUV 0x12C1830: byte set 0 on entry, 1 on a hit, returned at the end, as 1.11.240 0x3313680
+PickTargetGeometry                       0x05ADC650 Pick_ScreenUV 0x12C1830: the geometry loaded first and tested for null, then put into the pick object, as 1.11.240 0x3313688 (PickHit + 8 in both builds)
+# Kept in imagespace_bridge.cpp and crash_log.cpp until 2026-12-22, the same values.
+ImageSpaceManager                        0x067220E8 F4SE 0.6.23 g_imageSpaceManager; the radial blur predicate 0x2899FB0 and the colour-table pass 0x2805EE0 (vtable slot 7 of BSImagespaceShaderGammaCorrectLUT, as 1.11.240 0x21AA3A0) load it; every field of its data from +0x80 to +0x1AC is used equally often in both exes
+RadialBlur_ShouldDraw                    0x02899FB0 the same 43 bytes as 1.11.240 0x22379E0, addresses aside; reads the manager's +0xF0, the flag 0x6733078 and the value byte (+8) of the setting 0x38CACB8 that registers bDoRadialBlur:Imagespace (0x2B4F459)
+QuitFault_Read                           0x003B51A3 mov rdi, [rax+50h] in function 0x3B50F0, the same code as 1.11.240 0x4CB1C0 but for two swapped moves, one caller each; mapped from the code, the fault was only seen on 1.11.240
+QuitFault_Global                         0x058D3300 loaded right before QuitFault_Read (0x3B519C: mov rax, [rip+551E15Dh])

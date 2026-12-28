@@ -1,0 +1,11 @@
+# Fallout4.exe 1.11.240: entries added after the 1.11.191 anchor exe was dropped
+# (their 1.11.191 RVA is 0), mapped by hand, read by add_game_version.py.
+#   name  rva  evidence
+MeshLodFadeTable                         0x03E5DD20 the 48-float mesh-LOD fade table MeshLodFade_Update writes: exterior rows +0x00 (level 1) / +0x30 (level 2), interior +0x60 / +0x90, 12 entries each, entry 4 = trees, entry 11 = -1; read by BSFadeNode_UpdateLodLevel (+0x04/+0x34/+0x64/+0x94, trees +0x10/+0x40/+0x70/+0xA0) and the getters 0x217E990 / 0x217E9C0
+MeshLodFade_Update                       0x0217E780 leaf; the only reader of fMeshLODFadeScalar:Display (Setting 0x2F97420) besides the display-settings apply 0xB08270, which calls it (0xB0888D); also called from renderer setup 0x2180DF0 (0x2181A5C); scalar x fMeshLODLevel1/2FadeDist, ...TreeDistance and fInteriorMeshLODLevel1/2FadeDist into the table
+BSFadeNode_UpdateLodLevel                0x0217DA80 BSFadeNode LOD level: copies +0x11E to +0x11F, picks 1/2/3 from the distance (xmm1) against the table, commits to +0x11E with fade state +0x11D; called by BSFadeNode vtable slot 57 0x217CFD0 and the cull path 0x217D450; BSMeshLODTriShape slot 57 0x2243810 draws the index count of that level
+# Kept in imagespace_bridge.cpp and crash_log.cpp until 2026-12-22, the same values.
+ImageSpaceManager                        0x03E5E4B0 F4SE 1.11.191 g_imageSpaceManager 0x3E47AF0 moved by 0x169C0 with its neighbours ShadowSceneNode and FocusShadowMax; seen in the running game (values of a known ImageSpace modifier, frame by frame); 254 references in 126 functions, among them the radial blur predicate and the colour-table pass 0x21AA3A0
+RadialBlur_ShouldDraw                    0x022379E0 leaf, 43 bytes, the only reader of bDoRadialBlur:Imagespace: a mode flag (0x3E71A80) clear, manager +0xF0 above 0, the setting's value byte set
+QuitFault_Read                           0x004CB273 mov rdi, [rax+50h] in function 0x4CB1C0, where every quit faults with or without the plugin (A/B test runs, 2026-12-02); rax was loaded from QuitFault_Global by the instruction before it
+QuitFault_Global                         0x030EB310 loaded right before QuitFault_Read (0x4CB26C: mov rax, [rip+2C2009Dh]); cleared by the teardown at that point

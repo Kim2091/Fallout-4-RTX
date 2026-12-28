@@ -1,0 +1,24 @@
+#include <windows.h>
+#include "resource.h"
+IDR_PARTS RCDATA "parts.txt"
+1 RT_MANIFEST "setup.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,4,0,0
+PRODUCTVERSION 1,4,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Fallout 4 RTX Remix setup"
+      VALUE "ProductName", "Fallout 4 RTX Remix"
+      VALUE "OriginalFilename", "FO4RTX-Setup.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

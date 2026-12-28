@@ -1,0 +1,97 @@
+{
+ "seed": 1,
+ "max_tri_ratio": 40,
+ "disk_faces": 8,
+ "disk_radius": 5.0,
+ "clump": 2.5,
+ "lateral_jitter": 0.12,
+ "bottom_band": 0.15,
+ "blade_library": 8,
+ "blade_segments": 3,
+ "blade_height": [
+  0.7,
+  1.05
+ ],
+ "blade_width_frac": [
+  0.008,
+  0.018
+ ],
+ "blade_curve": [
+  0.15,
+  0.55
+ ],
+ "blade_lean_deg": [
+  6,
+  35
+ ],
+ "blade_offset": 1.5,
+ "scale_jitter": [
+  0.8,
+  1.15
+ ],
+ "wind_dir_deg": 30,
+ "wind_strength": 0.18,
+ "wind_variation": 0.5,
+ "type_overrides": {
+  "beachgrass": {
+   "max_tri_ratio": 20
+  }
+ },
+ "skip_min_opaque_coverage": 0.9,
+ "skip_flatness": 0.8,
+ "min_stems": 12,
+ "area_match": 0.7,
+ "width_scale_range": [
+  0.8,
+  2.0
+ ],
+ "stem_height_floor": 0.6,
+ "disk_radius_frac": 0.12,
+ "skip_name_patterns": [
+  "debris",
+  "rubble",
+  "rocks",
+  "twigs",
+  "gravel"
+ ],
+ "skip_textures": [
+  "forestgrass01_d.dds",
+  "prewarforestgrass01_d.dds",
+  "blastedforestgravel01_d.dds"
+ ],
+ "max_tri_ratio_cards": 20,
+ "solid_thresh": 0.95,
+ "leaf_cell_min": 0.6,
+ "leaf_scale": 1.35,
+ "leaf_tilt_deg": 35,
+ "leaf_depth_jitter": 0.5,
+ "branch_width": 0.35,
+ "branch_budget_frac": 1.0,
+ "min_leaf_keep": 0.3,
+ "card_skip_name_patterns": [
+  "debris",
+  "rubble",
+  "rocks",
+  "gravel",
+  "lod_flat",
+  "lichenfx"
+ ],
+ "leaf_min_coverage": 0.12,
+ "leaf_cards": false,
+ "max_branch_drop": 0.7,
+ "branch_min_width": 0.15,
+ "branch_width_scale": 1.0,
+ "leafy_thickness_px": 2.1,
+ "skip_looks_bad": [
+  "vine",
+  "creeper",
+  "hedgerow",
+  "cedar"
+ ],
+ "tight_cell_min": 0.02,
+ "tight_max_coverage": 0.9,
+ "tight_soft_ratio": 20,
+ "tight_min_removed": 0.2,
+ "tight_hard_ratio": 25,
+ "tube_sides": 4
+}
