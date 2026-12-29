@@ -38,7 +38,8 @@ game's palettes and tints. The rough diffuse is 1 minus the mean smoothness; ter
 
 Wood trim, bricks, metal panels, vehicles and much clutter have a gray texture and take their colour from a palette. The gray picks the
 column. The row is `GrayscaleToPaletteScale - 1 + red of the vertex colour`, so the game can give every vertex its own row. When it merges
-objects into one piece it writes each part's scale into the red of that part's vertices.
+objects into one piece it writes each part's scale into the red of that part's vertices, or keeps it in the part's placement record, whose
+17th value the vertex shader multiplies the vertex colour with.
 
 Remix gets one finished texture per material. `[Materials] PaletteRowsPerPart` therefore sorts the triangles of a mesh into groups
 (`src/palette_row_groups.h`):

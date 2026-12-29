@@ -109,7 +109,7 @@ std::string StateJson(const Snapshot&) { return "{\"standalone\":true}"; }
 bool InWorld(const Snapshot&) { return false; }
 namespace LoadingMenuWatch { inline bool ConsoleOpen() { return true; } inline bool MainMenuOpen() { return false; } inline bool LoadingOpen() { return false; } inline bool CursorOpen() { return true; } inline bool IsMenuOpen(const char*) { return false; } inline bool WorldActive() { return false; } }
 namespace Diagnostics { inline uint64_t CurrentFrameIndex() { return 0; } }
-namespace WindowManager { inline void RequestRasterViewToggle(const char*) {} }
+namespace WindowManager { inline void RequestRasterViewToggle(const char*) {} inline bool RasterViewRequested() { return false; } }
 namespace RemixRenderer { inline void QueueConfigVariable(const char*, const char*) {} }
 #endif
 
@@ -468,7 +468,9 @@ bool RunStep(int line, const std::string& raw) {
     } else if (cmd == "type") {
         TypeText(arg);
     } else if (cmd == "raster") {
-        WindowManager::RequestRasterViewToggle("test driver");
+        // "raster 1" shows the game's own picture and "raster 0" ours; without a number it switches.
+        const bool wanted = arg.empty() ? !WindowManager::RasterViewRequested() : atoi(arg.c_str()) != 0;
+        if (wanted != WindowManager::RasterViewRequested()) WindowManager::RequestRasterViewToggle("test driver");
     } else if (cmd == "rtx") {
         const size_t sp2 = arg.find(' ');
         ok = sp2 != std::string::npos;

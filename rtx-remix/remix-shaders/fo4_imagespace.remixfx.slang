@@ -37,6 +37,8 @@
 //! remixfx param.flare.tooltip = Horizontal lens streak from bright parts of the image (an explosion's flare).
 //! remixfx param.lensThreshold = float 0.55 [0..1] step 0.01
 //! remixfx param.lensThreshold.tooltip = Display brightness above which a pixel feeds the bloom and the streak.
+//! remixfx param.bloomStrength = float 0.4 [0..2] step 0.05
+//! remixfx param.bloomStrength.tooltip = How much of the game's bloom is added. 0 turns the bloom off. At 1 a bright sky lays a white veil over the whole picture.
 //! remixfx param.category = Game colour grading (set by the plugin)
 //! remixfx param.tableSlots = float4 0 0 0 0 [0..256] step 0.01
 //! remixfx param.tableSlots.gameValue = __fo4.lut.slots
@@ -97,9 +99,10 @@ static const uint kDistortion = 21u;
 static const uint kBloom = 22u;
 static const uint kFlare = 23u;
 static const uint kLensThreshold = 24u;
-static const uint kTableSlots = 25u;
-static const uint kTableStrength = 29u;
-static const uint kTableBrightness = 30u;
+static const uint kBloomStrength = 25u;
+static const uint kTableSlots = 26u;
+static const uint kTableStrength = 30u;
+static const uint kTableBrightness = 31u;
 static const float kTableRows = 128.0f;
 
 REMIXFX_READ(REMIXFX_TEX_bloom1)  Texture2D<float4>   Bloom1;
@@ -401,7 +404,7 @@ void main(uint2 pixel : SV_DispatchThreadID) {
   // being pushed past 1 and clipped, and the glow shows where the image is darker.
   if (lensActive()) {
     const float3 light =
-      Bloom1.SampleLevel(RemixFxSceneLinearSampler, lookup, 0.0f).rgb * (2.0f * max(remixFxParam(kBloom), 0.0f)) +
+      Bloom1.SampleLevel(RemixFxSceneLinearSampler, lookup, 0.0f).rgb * (2.0f * max(remixFxParam(kBloom), 0.0f) * remixFxParam(kBloomStrength)) +
       Streak.SampleLevel(RemixFxSceneLinearSampler, lookup, 0.0f).rgb * max(remixFxParam(kFlare), 0.0f);
     const float3 base = saturate(color);
     color = color - base + (1.0f - (1.0f - base) * exp(-max(light, 0.0f)));

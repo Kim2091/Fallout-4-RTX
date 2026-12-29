@@ -305,7 +305,7 @@ std::shared_ptr<TexMask> BuildMask(Fmt fmt, bool lumAlpha, uint32_t w, uint32_t 
 std::mutex                        g_qMx;
 std::condition_variable           g_qCv;
 std::deque<std::function<void()>> g_q;
-std::thread                       g_thread;
+std::thread&                      g_thread = *new std::thread;  // never destroyed, see g_texConvWorkers
 bool                              g_stop = false;  // guarded by g_qMx
 std::atomic<size_t>               g_backlogBytes{0};
 

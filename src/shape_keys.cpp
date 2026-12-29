@@ -1,6 +1,7 @@
 #include "shape_keys.h"
 
 #include "config.h"
+#include "placed_shapes.h"
 #include "f4se_common/f4se_version.h"
 #include "f4se_common/Relocation.h"
 #include "f4se/PluginAPI.h"  // _MESSAGE
@@ -17,7 +18,8 @@ namespace ShapeKeys {
 namespace {
 
 // Reads every list in a folder below Data\FO4Remix.
-void Load(const char* folder, Table& table) {
+template <typename AnyTable>
+void Load(const char* folder, AnyTable& table) {
     char exe[MAX_PATH] = "";
     if (!GetModuleFileNameA(nullptr, exe, MAX_PATH)) return;
     std::string root(exe);
@@ -48,14 +50,21 @@ void Load(const char* folder, Table& table) {
 const Table& Names() {
     static Table table;
     static std::once_flag once;
-    std::call_once(once, Load, "ShapeKeys", std::ref(table));
+    std::call_once(once, [] { Load("ShapeKeys", table); });
     return table;
 }
 
 const Table& SolidShapes() {
     static Table table;
     static std::once_flag once;
-    std::call_once(once, Load, "SolidShapes", std::ref(table));
+    std::call_once(once, [] { Load("SolidShapes", table); });
+    return table;
+}
+
+const PlacedShapes::Table& PlacedTable() {
+    static PlacedShapes::Table table;
+    static std::once_flag once;
+    std::call_once(once, [] { Load("PlacedShapes", table); });
     return table;
 }
 
@@ -63,6 +72,10 @@ const Table& SolidShapes() {
 
 const std::string* Find(uint64_t fingerprint, const char* diffuse) {
     return Names().Find(fingerprint, diffuse);
+}
+
+bool Lists(const char* diffuse) {
+    return Names().Lists(diffuse);
 }
 
 bool Any() {
@@ -75,6 +88,12 @@ bool Solid(uint64_t fingerprint, const char* diffuse) {
 
 bool AnySolid() {
     return g_config.solidShapes && !SolidShapes().empty();
+}
+
+const PlacedShapes::Table* Placed() {
+    if (!g_config.stableMeshKeys || !g_config.splitPlacedShapes) return nullptr;
+    const PlacedShapes::Table& table = PlacedTable();
+    return table.empty() ? nullptr : &table;
 }
 
 }  // namespace ShapeKeys

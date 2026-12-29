@@ -67,6 +67,7 @@ void TestTable() {
     Check(t.Find(0xa888546f599b5d13ULL, "landscape\\trees\\none_d.dds") == nullptr, "another diffuse is not listed");
     Check(t.Find(1, "landscape\\trees\\mapleatlas02_d.dds") == nullptr, "another fingerprint is not listed");
     Check(t.Find(0xa888546f599b5d13ULL, nullptr) == nullptr, "no diffuse name");
+    Check(t.Lists("Textures\\Landscape\\Trees\\MapleAtlas02_d.DDS") && !t.Lists("landscape\\trees\\none_d.dds") && !t.Lists(nullptr), "textures that are listed at all");
 }
 
 void TestShippedList(const std::string& source) {

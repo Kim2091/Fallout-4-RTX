@@ -1,5 +1,32 @@
 # Changelog
 
+## Alpha 1.4.1
+
+- **The new plants are in settlements too.** Around Sanctuary and in many other places the game bakes several plants into
+  one mesh. Those kept their old flat look, among them the hedges and vines of Sanctuary. They are replaced now.
+- **More new plants:** four privet hedges, hedges of the Glowing Sea, hollies, plants on cliffs and seaweed on the shore.
+- **The ground in Diamond City is back.** It looked smeared and had black gaps along the walls. The ground around other buildings
+  had the same fault.
+- **No more black patches on signs and sheet metal,** for example on a market stall in Diamond City, and the stop sign in
+  Concord shows its front.
+- **Painted window frames, porches and shop fronts have their colour.** They were white.
+- **Lights and objects no longer vanish while you stay in one place.** Things out of sight were removed after 10 to 20
+  minutes, together with their light and shadow.
+- **Doors, lamps and other painted things no longer turn blurry** when the game loads their sharper texture.
+- **The Glowing Sea and rad storms are yellow** from dawn to night, no longer red or too dark by day, and the Glowing Sea has
+  its even haze instead of clouds. The two "dark skies" weathers have a grey sky instead of a sunny blue one.
+- **Dark rooms flicker less** after loading and after the light changes.
+- **DLSS frame generation should no longer drag the crosshair, bars and text along** when you turn. We couldn't test this
+  one ourselves, so please tell us how it looks. "Interpolate HUD" in the Remix menu brings the old way back.
+- **Road signs and mushrooms no longer glow white at night.**
+- **Less bloom:** a bright sky no longer lays a white veil over the picture.
+- **The look of the plants is in the simple Alt+X menu** under "Game Settings", and there is a slider for how dark dull weather gets.
+- **No more error when you quit.** The game could end with a crash report although everything was saved.
+- **The statistics in the corner stay hidden when the plugin did not load.** Nothing could remove them in that case.
+- **Light is more accurate:** every lamp is counted in places with more than 255 lights, reflections past fences and leaves are
+  sharper, very dark colours keep their light, and no pale squares of haze show in closed rooms.
+- **Setup program 1.2.0:** it can make the larger zip of this version.
+
 ## Alpha 1.4.0
 
 - **New trees, bushes, grass, fences and more.** Things that the game draws as flat pictures with holes are now real

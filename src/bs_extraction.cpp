@@ -2630,7 +2630,9 @@ static std::condition_variable          g_texConvCv;
 static std::deque<TextureConversionJob> g_texConvJobs;
 static std::unordered_map<uint64_t, CompletedTextureConversion> g_texConvDone;
 static std::unordered_set<uint64_t>     g_texConvInflight;  // queued or converting
-static std::vector<std::thread>         g_texConvWorkers;
+// Never destroyed: the game ends its process with these threads still running, and
+// destroying a running std::thread aborts the program.
+static std::vector<std::thread>&        g_texConvWorkers = *new std::vector<std::thread>;
 static bool                             g_texConvStop = false;  // guarded by g_texConvMutex
 
 // Raw-mip bytes currently parked in g_texConvJobs (guarded by g_texConvMutex).
@@ -3954,6 +3956,17 @@ size_t                                  g_streamScanGpuPos = 0;
 // starts so the tracking entry names the resource the pixels really came from.
 struct StreamCaptureSrc { uint64_t identity; uint32_t width; };
 std::unordered_map<uint64_t, StreamCaptureSrc> g_streamCaptureSrc;
+// The sharp texture each upgraded handle samples, by texture hash. The runtime takes a
+// destroyed D3D11 texture for one the game let go, and swaps the import for a copy of at most
+// rtx.vramBudget.releasedImportMaxSize (256) pixels. So the reference stays until the handle is
+// gone (swept in TickTextureStreamUpgrades). `replaced` is the one before it, kept until the
+// Remix thread has applied the replace. Never destroyed, as g_inPlaceImports.
+struct StreamHeld {
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> held;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> replaced;
+    uint64_t                                bytes = 0;
+};
+std::unordered_map<uint64_t, StreamHeld>& g_streamHeld = *new std::unordered_map<uint64_t, StreamHeld>();
 
 constexpr size_t   kStreamMaxInflight     = 8;
 constexpr int      kStreamMaxGpuPerFrame  = 16;
@@ -4183,6 +4196,10 @@ void StreamAdvance(uint64_t hash, StreamTex& e)
         replacement->height = td.Height;
         replacement->mipLevels = td.MipLevels;
         RemixRenderer::QueueTextureReplace(std::move(replacement));
+        StreamHeld& held = g_streamHeld[hash];
+        held.replaced = std::move(held.held);
+        held.held = done.d3dTex;
+        held.bytes = bytes;
         StreamLogTexture(e, e.pendingWidth, e.fromDisk ? "cpu, disk cache" : "cpu");
     }
     // Sharp chain replaces the blurry one for any later re-supply.
@@ -4444,6 +4461,16 @@ void BsExtraction::TickTextureStreamUpgrades()
             }
             ++it;
         }
+        uint64_t streamHeldBytes = 0;
+        for (auto it = g_streamHeld.begin(); it != g_streamHeld.end();) {
+            if (!RemixRenderer::HasTextureHandle(it->first)) {
+                it = g_streamHeld.erase(it);
+                continue;
+            }
+            it->second.replaced.Reset();
+            streamHeldBytes += it->second.bytes;
+            ++it;
+        }
         if (sum == s_lastLogSum && prunedImports == 0) return;
         s_lastLogSum = sum;
         _MESSAGE("FO4RemixPlugin: [TexUpgrade] live: gpu imports %zu (%.1f MiB), engine moved on %zu "
@@ -4459,7 +4486,7 @@ void BsExtraction::TickTextureStreamUpgrades()
                  cutoutImports, cutoutsBelow512, (unsigned long long)g_inPlaceCutoutsKept.load(),
                  g_config.keepSharpCutouts ? 1 : 0);
         _MESSAGE("FO4RemixPlugin: [TexUpgrade] stream: candidates(tracked cpu)=%zu gpuOwners=%zu "
-                 "changed=%llu started=%llu (disk=%llu) upgraded=%llu (%.1f MiB) failed=%llu "
+                 "changed=%llu started=%llu (disk=%llu) upgraded=%llu (%.1f MiB) held=%zu (%.1f MiB) failed=%llu "
                  "deferred=%llu inflight=%zu gpuReplaced(queued)=%llu frameMs=%.3f maxMs=%.3f "
                  "active=%d",
                  g_streamTex.size(), g_inPlaceByOwner.size(),
@@ -4467,6 +4494,7 @@ void BsExtraction::TickTextureStreamUpgrades()
                  (unsigned long long)g_streamStats.started, (unsigned long long)g_streamStats.disk,
                  (unsigned long long)g_streamStats.upgraded,
                  (double)g_streamStats.bytes / (1024.0 * 1024.0),
+                 g_streamHeld.size(), (double)streamHeldBytes / (1024.0 * 1024.0),
                  (unsigned long long)g_streamStats.failed,
                  (unsigned long long)g_streamStats.deferred, g_streamActive.size(),
                  (unsigned long long)g_streamStats.gpuQueued, ms, g_streamStats.maxMs,
@@ -5772,6 +5800,11 @@ void BsExtraction::ExtractEmissiveData(BSTriShape* shape, BSLightingShaderMateri
         // Engine-linear strength; above 1 the old linear value is kept (the
         // tuned HDR signs), so only the dim range changes.
         glowIntensityOverride = c <= 1.0f ? std::pow(c, 2.2f) : c;
+        // Too faint to see in the game, but not under the exposure of a dark night: the reflectors of road signs.
+        if (g_config.skipFaintGlow && lightingMat->GetType() == BSLightingShaderMaterialBase::kType_Glowmap &&
+            LightRules::GlowTooFaint(glowIntensityOverride)) {
+            return;
+        }
     }
 
     // 1. Glow map texture from BSLightingShaderMaterialGlowmap. RTTI-gated so
@@ -6411,7 +6444,9 @@ bool BsExtraction::ParseScreenShapeGeometry(BSTriShape* shape, ParsedGeometry& o
 static std::mutex                        g_meshWorkMutex;
 static std::condition_variable           g_meshWorkCv;
 static std::deque<std::function<void()>> g_meshWorkJobs;
-static std::vector<std::thread>          g_meshWorkWorkers;
+// Never destroyed: the game ends its process with these threads still running, and
+// destroying a running std::thread aborts the program.
+static std::vector<std::thread>&         g_meshWorkWorkers = *new std::vector<std::thread>;
 static bool                              g_meshWorkStop = false;  // guarded by g_meshWorkMutex
 // Job-count bound: parse jobs own a VB+IB copy (<= ~2.5 MiB each), bake
 // jobs own gathered chunk slices (a few MiB); 512 queued jobs is far past

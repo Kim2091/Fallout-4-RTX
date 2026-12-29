@@ -6,6 +6,7 @@
 #include "game_files.h"
 #include "heightmaps.h"
 #include "material_layers.h"  // [Materials] MaterialTable
+#include "plate_order.h"      // [Materials] SeparatePlates
 #include "projected_decals.h"
 #include "resolvers/wave_field.h"  // [Water] CalmWaves
 
@@ -1886,6 +1887,10 @@ RemixRenderer::SubmitStatus SubmitDrawableOnRemixThread(
         meshKey.contentHash = HashBytes(partMaterials.data(), partMaterials.size() * sizeof(partMaterials[0]),
                                         meshKey.contentHash);
     }
+    // [Materials] SeparatePlates: only the switched-off mesh gets a key of its own, so the usual keys stay.
+    const bool separatePlates = !mesh.hasSkinning && !mesh.isParticleSystem && !mesh.isEffect && !mesh.isDecal &&
+        !mesh.isWater && !mesh.isGlass && !mesh.windTree && !mesh.gameMovesVertices;
+    if (separatePlates && !g_config.separatePlates) meshKey.contentHash ^= 0x504C415445530000ULL;  // 'PLATES'
     remixapi_AssetKeyEXT meshKeyExt = {};
     if (meshAssetKey != 0) {
         meshKeyExt.sType = REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT;
@@ -1915,7 +1920,24 @@ RemixRenderer::SubmitStatus SubmitDrawableOnRemixThread(
         // runtime identity instead of aliasing whichever variant arrived first.
         // [PluginMesh]: this mesh's CPU time from here to the cached handle.
         const uint64_t meshT0 = PerfLog::Enabled() ? PerfLog::NowNs() : 0;
-        const std::vector<remixapi_HardcodedVertex>& meshVertices = mesh.vertices;
+        // Thin plates whose back lies a hair in front of their front (plate_order.h).
+        std::vector<remixapi_HardcodedVertex> plateVertices;
+        if (separatePlates && g_config.separatePlates) {
+            static std::atomic<uint64_t> s_meshes{ 0 }, s_changed{ 0 }, s_ns{ 0 };
+            const uint64_t t0 = PerfLog::NowNs();
+            plateVertices = mesh.vertices;
+            const size_t moved = PlateOrder::Separate(plateVertices, mesh.indices);
+            if (moved == 0) plateVertices.clear();
+            const uint64_t changed = moved ? ++s_changed : s_changed.load();
+            const uint64_t ns = s_ns += PerfLog::NowNs() - t0;
+            const uint64_t meshes = ++s_meshes;
+            if ((moved && changed <= 16) || meshes % 5000 == 0) {
+                _MESSAGE("FO4RemixPlugin: [Plates] %s: %zu of %zu vertices moved; %llu of %llu meshes so far, %.1f ms",
+                         mesh.debugName, moved, mesh.vertices.size(), (unsigned long long)changed,
+                         (unsigned long long)meshes, (double)ns / 1e6);
+            }
+        }
+        const std::vector<remixapi_HardcodedVertex>& meshVertices = plateVertices.empty() ? mesh.vertices : plateVertices;
         const std::vector<uint32_t>& meshIndices = mesh.indices;
         const uint64_t runtimeMeshHash = RuntimeMeshHashOf(meshKey);
         // Garbage positions draw as sheets across the view: not sent, and
@@ -1959,7 +1981,7 @@ RemixRenderer::SubmitStatus SubmitDrawableOnRemixThread(
         // [Foliage] WindAnimation trees keep the CreateMesh path: the runtime
         // deforms the rest pose from the vertices (alpha = wind weight).
         const bool vnextMesh = wantBounds && mesh.engineSource && RemixAPI::UseVNextMeshes() &&
-            !mesh.windTree && !hasParts && !meshVertices.empty() &&
+            !mesh.windTree && !hasParts && plateVertices.empty() && !meshVertices.empty() &&
             TryCreateMeshFromEngineBuffers(api, mesh, vertexHashOnce(), runtimeMeshHash, surfaceMaterial,
                                            mn, mx, meshKeyChain, &meshHandle, &vnextBytes);
         if (vnextMesh) {

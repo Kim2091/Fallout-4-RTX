@@ -26,6 +26,22 @@ int main() {
     Check(MiddleRow(1, 2, 3) == 2 && MiddleRow(3, 1, 2) == 2 && MiddleRow(2, 3, 1) == 2 && MiddleRow(3, 2, 1) == 2, "middle corner");
     Check(MiddleRow(229, 255, 229) == 229 && MiddleRow(255, 255, 0) == 255, "two corners that agree win");
 
+    {   // Merged parts bring their row as a factor. Triangles 0-1 belong to part 0, 2-3 to part 1; triangle 1 is a filler.
+        const uint32_t ix[] = { 0, 1, 2,  0, 0, 5,  3, 4, 5,  4, 5, 6 };
+        const float factor[] = { 0.9f, 1.0f };
+        const auto part = [](size_t t) { return t / 2; };
+        const auto of = [&](size_t r) { return factor[r]; };
+        std::vector<uint8_t> rows;
+        const uint8_t most = ScaleRows(ix, 12, 8, 255, rows, part, of);
+        Check(most == 255 && rows.size() == 8 && rows[0] == 230 && rows[2] == 230 && rows[5] == 255 && rows[7] == 255, "a row per part");
+        rows.clear();
+        Check(ScaleRows(ix, 6, 3, 255, rows, part, of) == 230 && rows.empty(), "one part, one row");
+        rows = { 255, 128, 255 };
+        Check(ScaleRows(ix, 3, 3, 255, rows, part, of) == 230 && rows[1] == 115, "painted rows inside a part");
+        rows.clear();
+        Check(ScaleRows(ix, 6, 3, 200, rows, part, [](size_t) { return -5.0f; }) == 200 && rows.empty(), "no factor: unchanged");
+    }
+
     {   // The black trim beside white wood: two rows, two groups, the base stays group 0.
         double w[256] = {};
         w[255] = 10.0; w[229] = 4.0;

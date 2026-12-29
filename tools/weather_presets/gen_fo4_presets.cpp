@@ -195,7 +195,7 @@ int main(int argc, char** argv) {
     { numos::WeatherPreset::Fair,         {} },
     { numos::WeatherPreset::PartlyCloudy, { "unclassified" } },
     { numos::WeatherPreset::Cloudy,       { "cloudy" } },
-    { numos::WeatherPreset::Overcast,     { "001C8556", "CommonwealthOvercast" } },
+    { numos::WeatherPreset::Overcast,     { "001C8556", "CommonwealthOvercast", "002385FB", "00226448" } },
     { numos::WeatherPreset::Haze,         { "001CC186", "CommonwealthMisty", "001F61A1", "CommonwealthDusty" } },
     { numos::WeatherPreset::Fog,          { "001C3473", "CommonwealthFoggy" } },
     { numos::WeatherPreset::Storm,        { "001CA7E4", "CommonwealthRain", "rainy" } },
@@ -216,23 +216,40 @@ int main(int argc, char** argv) {
   // Glowing Sea: an overcast deck, softer cloud bodies, the haze closing in (aerial perspective compressed
   // 4x), a green sky and a dust layer around the player. The dust albedo compounds per scattering order,
   // so the old tint (0.8, 0.9, 0.62) would come out far more saturated: (0.95, 0.9, 0.8) is the start point
-  // to A/B. The "snow" class: Fallout 4 flags its Glowing Sea and rad storm weathers so.
-  save(fromOldLook({ "Glowing Sea",
+  // to A/B. The yellow comes from the sunlight alone. The air tint undoes the blue of air, so air, haze and
+  // twilight are grey, and there is no ozone: anything else takes a color out of a low sun, and the sky turned
+  // magenta or teal at dawn and dusk (2026-12-29). No clouds and no stars, as in the game.
+  // The "snow" class: Fallout 4 flags its Glowing Sea and rad storm weathers so.
+  const auto greyAir = [](Preset p, const char* sun, const char* nightGain, bool clouds) {
+    setKey(p, "rtx.atmosphere.airDensity", "1");
+    setKey(p, "rtx.atmosphere.airTint", "1, 0.43, 0.175");
+    setKey(p, "rtx.atmosphere.ozoneDensity", "0");
+    setKey(p, "rtx.atmosphere.aerosolDensity", "2");
+    setKey(p, "rtx.atmosphere.aerosolTint", "1, 1, 1");
+    setKey(p, "rtx.atmosphere.sunIlluminance", sun);
+    setKey(p, "rtx.atmosphere.nightGainStops", nightGain);
+    setKey(p, "rtx.atmosphere.starGainStops", "-16");
+    if (!clouds) {
+      setKey(p, "rtx.atmosphere.cloudEnabled", "false");
+    }
+    return p;
+  };
+  save(greyAir(fromOldLook({ "Glowing Sea",
     { "000F1033", "CommonwealthGSOvercast", "001BD481", "CommonwealthGSFoggy", "002392A4", "GSFoggyBackup",
       "0024A3C1", "VRWorkshopShared_CommonwealthGSOvercastNoHazard", "snow" },
     0.95f, 1.2f, 1.15f, { 0.85f, 0.95f, 0.7f },
     -30.0f, 60.0f, 4.0f, 0.9f, { 0.95f, 0.9f, 0.8f },
-    1.6f, { 0.6f, 1.2f, 0.12f }, 5.0f, { 0.85f, 1.0f, 0.55f }, 4.0f, 0.7f, { 1.0f, 0.95f, 0.75f },
+    1.6f, { 1.15f, 0.48f, 0.2f }, 5.0f, { 0.85f, 1.0f, 0.55f }, 4.0f, 1.0f, { 0.9f, 0.94f, 0.57f },
     0.0f, { 0, 0, 0 },
-    "Converted from FO4RemixPlugin's built-in Glowing Sea (dust albedo retuned for NUMOS's physical layer 2)." }), dir);
-  // Rad storm: the same pushed further, with lightning in the game's yellow-green.
-  save(fromOldLook({ "Rad Storm",
+    "Converted from FO4RemixPlugin's built-in Glowing Sea (dust albedo retuned for NUMOS's physical layer 2)." }), "16, 14.8, 9.8", "9.5", false), dir);
+  // Rad storm: the same pushed further, with thin clouds (dense ones hid the yellow-green sun) and lightning in the game's yellow-green.
+  save(greyAir(fromOldLook({ "Rad Storm",
     { "001C3D5E", "CommonwealthGSRadstorm", "002392A3", "GSRadstormBackup", "00222394", "GSRadstormOld",
       "0024A3C0", "VRWorkshopShared_CommonwealthGSRadstormNoHazard" },
-    0.98f, 1.6f, 0.9f, { 0.75f, 0.9f, 0.6f },
+    0.98f, 0.2f, 0.9f, { 0.75f, 0.9f, 0.6f },
     -30.0f, 60.0f, 5.0f, 0.95f, { 0.92f, 0.9f, 0.75f },
-    1.8f, { 0.55f, 1.2f, 0.1f }, 7.0f, { 0.8f, 1.0f, 0.5f }, 5.0f, 0.45f, { 0.95f, 1.0f, 0.7f },
+    1.8f, { 1.15f, 0.48f, 0.2f }, 7.0f, { 0.8f, 1.0f, 0.5f }, 5.0f, 0.9f, { 0.95f, 1.0f, 0.48f },
     10.0f, { 0.75f, 1.0f, 0.45f },
-    "Converted from FO4RemixPlugin's built-in rad storm (dust albedo retuned for NUMOS's physical layer 2)." }), dir);
+    "Converted from FO4RemixPlugin's built-in rad storm (dust albedo retuned for NUMOS's physical layer 2)." }), "15.5, 13, 12", "9", true), dir);
   return 0;
 }

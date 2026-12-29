@@ -121,6 +121,8 @@ add_library(FO4RemixPlugin SHARED
     src/picture_holes.h
     src/picture_holes.cpp
     src/decal_cut.h
+    src/plate_order.h
+    src/exposure_step.h
     src/projected_decals.h
     src/projected_decals.cpp
     src/loading_menu_watch.h
@@ -252,6 +254,8 @@ add_library(FO4RemixPlugin SHARED
     src/shape_keys.h
     src/shape_keys.cpp
     src/shape_keys_table.cpp
+    src/placed_shapes.h
+    src/placed_shapes.cpp
     src/fixture_lights.h
     src/light_rules.h
     src/fixture_lights_game.h
@@ -426,6 +430,7 @@ target_link_libraries(FO4RTX-Reporter PRIVATE fo4rtx_miniz shell32)
 # Standalone unit tests (not part of the plugin). OFF by default:
 #   cmake -B build -DFO4REMIX_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build
 #   cmake --build build --target texture_alpha_scale_test && ctest --test-dir build -R texture_alpha_scale
+#   cmake --build build --target decal_solid_test && ctest --test-dir build -R decal_solid
 #   cmake --build build --target water_medium_test && ctest --test-dir build -R water_medium
 #   cmake --build build --target foliage_wind_test && ctest --test-dir build -R foliage_wind
 #   cmake --build build --target seed_walk_test && ctest --test-dir build -R seed_walk
@@ -456,6 +461,12 @@ if(FO4REMIX_BUILD_TESTS)
     )
     target_include_directories(wave_field_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME wave_field COMMAND wave_field_test)
+    # Decal-flagged shapes the game draws solid ([Materials] DecalSolidSurfaces, src/decal_solid.h).
+    add_executable(decal_solid_test
+        tests/decal_solid/decal_solid_test.cpp
+    )
+    target_include_directories(decal_solid_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME decal_solid COMMAND decal_solid_test)
     # Water absorption from the water type ([Water] Clarity, src/resolvers/water_medium.h).
     add_executable(water_medium_test
         tests/water_medium/water_medium_test.cpp
@@ -559,6 +570,19 @@ if(FO4REMIX_BUILD_TESTS)
     )
     target_include_directories(decal_cut_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME decal_cut COMMAND decal_cut_test)
+    # How many stops dull weather darkens the picture ([GameSky] Exposure, src/exposure_step.h).
+    add_executable(exposure_step_test
+        tests/exposure_step/exposure_step_test.cpp
+    )
+    target_include_directories(exposure_step_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME exposure_step COMMAND exposure_step_test)
+
+    # Plates that face opposite ways in almost one plane ([Materials] SeparatePlates, src/plate_order.h).
+    add_executable(plate_order_test
+        tests/plate_order/plate_order_test.cpp
+    )
+    target_include_directories(plate_order_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME plate_order COMMAND plate_order_test)
     # Names of merged pieces and engine grass ([Replacements] ShapeKeys): the list's rows and lookups
     # (src/shape_keys.h) and the engine's filler triangles (src/filler_triangles.h).
     add_executable(shape_keys_test
@@ -567,6 +591,15 @@ if(FO4REMIX_BUILD_TESTS)
     )
     target_include_directories(shape_keys_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME shape_keys COMMAND shape_keys_test "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # Listed shapes in baked meshes ([Replacements] SplitPlacedShapes, src/placed_shapes.h).
+    add_executable(placed_shapes_test
+        tests/placed_shapes/placed_shapes_test.cpp
+        src/placed_shapes.cpp
+        src/shape_keys_table.cpp
+    )
+    target_include_directories(placed_shapes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME placed_shapes COMMAND placed_shapes_test)
 endif()
 
 # Output name without lib prefix

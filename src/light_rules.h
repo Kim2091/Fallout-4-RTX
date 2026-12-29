@@ -103,6 +103,11 @@ inline uint32_t GlowTint(float r, float g, float b, uint32_t steps) {
     return tint;
 }
 
+// Whether a glow map of this linear strength shows nothing in the game. In the official models five materials lie between 0
+// and 0.007 (road signs 0.006, vulture, young radroach, gore), the next ones at 0.03 and from 0.117 up. The game's exposure
+// moves by a few stops, that of the ray traced picture by about 9 at night, which made such a glow white.
+inline bool GlowTooFaint(float strength) { return strength < 0.015f; }
+
 // The game's sunlight against that of a clear noon, both screen values: the factor on the sun's strength. The game
 // raises its sunlight colour to the power 2.2 before it lights anything; asGame does the same.
 inline float SunShare(float value, float clearNoon, bool asGame) {

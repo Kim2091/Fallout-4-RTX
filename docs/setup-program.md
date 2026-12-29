@@ -16,7 +16,8 @@ space, the state of each part, the size and SHA-256 of the finished zip, and the
 out. Nothing is sent: a person who needs help sends the file. The same parts always give the same zip, so its SHA-256 can be compared.
 
 The parts are laid out like the game folder. For Mod Organizer 2 the contents of `Data` go to the top of the zip and the game folder's files go under
-`Root`. The packed files are copied as they are, so making the zip takes about as long as copying it. The finished zip must stay under 4 GB.
+`Root`. The packed files are copied as they are, so making the zip takes about as long as copying it. From 4 GB on the finished
+zip uses the Zip64 fields; a smaller one is the same as without them. A drive with FAT32 cannot hold a zip of 4 GB, and the program says so first.
 
 The program does not install anything, does not look for the game, and reads only the folder it is shown.
 
@@ -45,6 +46,7 @@ Without a window: `FO4RTX-Setup.exe /make vortex|mo2 [/parts <folder>] [/out <fo
 
 The program has its own version (`src/setup/version.h`), shown in the title of its window, in the report and in the properties of the file.
 
+- **1.2.0** (alpha 1.4.1): finished zips of 4 GB and more, and a clear message when the drive cannot hold one.
 - **1.1.0** (2026-12-27): a report file, a window for errors with **Copy the report**, **Check a zip**, a check of the finished zip on the drive, a second
   download of damaged parts, new tries after a lost connection, a check of the free space before the download, no sleep while it works, the version.
 - **1.0.0** (2026-12-27): the first one, published with alpha 1.4.0. It shows no version and writes no report.

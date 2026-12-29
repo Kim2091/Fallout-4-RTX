@@ -478,6 +478,12 @@ namespace SemanticCapture {
         // the cap the resolver treats it as a plain reject and the
         // capture/fallback chain still renders something.
         uint16_t mergeT7Deferrals           = 0;
+        // [Materials] PaletteRowsPerPart: the palette rows of a merged piece with the factors of its parts applied
+        // (PaletteRowGroups::ScaleRows). mergeRowsKnown: worked out; mergeRow = the most common row, mergeRows = one
+        // per vertex, empty when all are the same.
+        bool     mergeRowsKnown             = false;
+        uint8_t  mergeRow                   = 255;
+        std::vector<uint8_t> mergeRows;
 
         // ---- Phase-1 resolve cache (2026-07-09 pop-in speed) ----
         // The lighting resolver's parse + mesh build + tint derivation runs

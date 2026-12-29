@@ -14,7 +14,8 @@ std::string Lower(std::string s) {
     return s;
 }
 
-// The texture path after its last "textures\".
+}  // namespace
+
 std::string DiffusePart(const std::string& path) {
     std::string p = Lower(path);
     const size_t at = p.rfind("textures\\");
@@ -22,6 +23,8 @@ std::string DiffusePart(const std::string& path) {
     while (!p.empty() && p[0] == '\\') p.erase(0, 1);
     return p;
 }
+
+namespace {
 
 std::string RowKey(uint64_t fingerprint, const std::string& diffuse) {
     return std::to_string(fingerprint) + "|" + diffuse;
@@ -54,7 +57,9 @@ size_t Table::Read(std::istream& in, size_t& rejected) {
         }
         std::string name = f[2] + "|" + f[3] + "|" + f[4];
         if (f[5] != "0") name += "|band" + f[5];
-        m_names.emplace(RowKey(fingerprint, DiffusePart(f[1])), std::move(name));
+        const std::string picture = DiffusePart(f[1]);
+        m_names.emplace(RowKey(fingerprint, picture), std::move(name));
+        m_pictures.insert(picture);
         ++rows;
     }
     return rows;
@@ -64,6 +69,10 @@ const std::string* Table::Find(uint64_t fingerprint, const char* diffuse) const 
     if (m_names.empty() || diffuse == nullptr) return nullptr;
     const auto it = m_names.find(RowKey(fingerprint, DiffusePart(diffuse)));
     return it == m_names.end() ? nullptr : &it->second;
+}
+
+bool Table::Lists(const char* diffuse) const {
+    return diffuse != nullptr && !m_pictures.empty() && m_pictures.count(DiffusePart(diffuse)) != 0;
 }
 
 }  // namespace ShapeKeys

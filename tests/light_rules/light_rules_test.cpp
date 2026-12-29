@@ -105,6 +105,9 @@ int main() {
     Check(GlowTint(1.0f, 0.70f, 0.40f, 16) == GlowTint(0.8f, 0.568f, 0.318f, 16), "small moves keep the texture");
     Check(GlowTint(0.0f, 0.0f, 0.0f, 256) == 0xFFFFFFu && GlowTint(NAN, 1.0f, 0.0f, 256) == 0xFFFFFFu, "no colour");
 
+    Check(GlowTooFaint(std::pow(0.1f, 2.2f)) && GlowTooFaint(0.0f), "the reflectors of road signs");
+    Check(!GlowTooFaint(0.029f) && !GlowTooFaint(0.119f), "an emergency light and the blasted forest's fungus");
+
     Check(Near(SunShare(0.859f, 0.859f, true), 1.0f, 1e-5f) && SunShare(0.859f, 0.859f, false) == 1.0f, "a clear noon");
     Check(Near(SunShare(0.44f, 1.0f, true), 0.164f, 0.001f) && Near(SunShare(0.44f, 1.0f, false), 0.44f, 1e-5f), "overcast");
     Check(SunShare(5.0f, 1.0f, true) == 4.0f && SunShare(-1.0f, 1.0f, true) == 0.0f, "limits of the sun");

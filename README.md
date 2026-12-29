@@ -10,7 +10,7 @@ sky light the Commonwealth the way light really travels: every shadow, reflectio
 ![Fallout 4 with path tracing](docs/pictures/gallery.jpg)
 
 - **The whole game is path traced:** sun, moon, every lamp, neon signs and fire, indoors and outdoors, with reflections in water, glass and metal.
-- **New plants and objects:** trees, vines, bushes, grass, fences and grates are flat pictures with holes in the game. More than 500 shapes of them are now real models with
+- **New plants and objects:** trees, vines, bushes, grass, fences and grates are flat pictures with holes in the game. More than 800 shapes of them are now real models with
   new textures, made from scratch. Nothing is upscaled.
 - **Choose the season:** the new plants can look dead like in the game, or like autumn, summer or winter.
 - **Real sky, haze and weather:** the game's own weathers and colours, with volumetric clouds, fog that catches the light, rain and snow.
@@ -31,13 +31,13 @@ ENB, ReShade, Community Shaders and other mods that change the renderer don't wo
 
 ## Install
 
-1. **[Download the setup program (FO4RTX-Setup.exe)](https://github.com/Kim2091/Fallout-4-RTX/releases/latest/download/FO4RTX-Setup.exe)** and put it into an empty folder with 7 GB of free space.
+1. **[Download the setup program (FO4RTX-Setup.exe)](https://github.com/Kim2091/Fallout-4-RTX/releases/latest/download/FO4RTX-Setup.exe)** and put it into an empty folder with 11 GB of free space (not on a FAT32 drive).
 2. Start it and pick **Vortex, or a manual install** or **Mod Organizer 2** (needs [Root Builder](https://www.nexusmods.com/skyrimspecialedition/mods/31720)). It downloads the
-   four parts of the mod, checks them and makes one zip.
+   five parts of the mod, checks them and makes one zip.
 3. Install that zip with your mod manager like any other mod, or extract it into the folder with `Fallout4.exe`. In Vortex, the mod type has to be **Engine Injector**.
 4. Start the game through **F4SE**. The first start compiles shaders for a minute or more. Let it finish.
 
-Windows may warn you because the program isn't signed: choose **More info**, then **Run anyway**. You can also download the four parts yourself from the [newest release](https://github.com/Kim2091/Fallout-4-RTX/releases/latest) and extract them into the game
+Windows may warn you because the program isn't signed: choose **More info**, then **Run anyway**. You can also download the five parts yourself from the [newest release](https://github.com/Kim2091/Fallout-4-RTX/releases/latest) and extract them into the game
 folder, one after the other. The `README.md` in the download has the details, tips for more speed, and the known issues.
 
 **In the game:** **Alt+X** opens the menu with the graphics presets and the upscaler. The mod's own switches are in **Host Settings**, the season too.

@@ -5,6 +5,7 @@
 #include "light_record.h"  // ExtractedLight
 #include "material_class.h"  // MaterialTable::Layers
 #include "palette_row_groups.h"  // PaletteRowGroups::RowLook
+#include "placed_shapes.h"  // PlacedShapes::Part
 #include "remix/remix_c.h"
 #include <vector>
 #include <array>
@@ -137,6 +138,8 @@ struct ExtractedMesh {
     // stable name (the runtime then keys it by its content hash).
     std::string meshAssetName;
     std::string materialAssetName;
+    // [Replacements] SplitPlacedShapes: the listed shapes in a baked mesh. Null = not looked for yet.
+    std::shared_ptr<const std::vector<PlacedShapes::Part>> placedParts;
     std::vector<remixapi_HardcodedVertex> vertices;
     std::vector<uint32_t> indices;
     float worldTransform[3][4] = {}; // row-major 3x4 for remixapi_Transform

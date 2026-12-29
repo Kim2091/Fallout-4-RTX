@@ -153,4 +153,19 @@ inline bool OldRuleWouldHide(bool topIsParentlessModelRoot, bool ownerFlagsKnown
     return ownerFlagsKnown && (ownerFlags & (kFormDeleted | kFormDisabled)) != 0;
 }
 
+// An object the engine has not drawn for a long time: does it stay? Not drawn also means behind a wall, in the next room or behind the player,
+// and such objects still give light, shadow and reflections. The destructor hook releases what the engine destroys, so a loaded object
+// stays however long it is out of sight. What moves, belongs to an effect or has left the scene may go after the time limit.
+struct UnseenFacts {
+    bool destructorHooked = false;  // the engine's destructor reports the end of this geometry
+    bool hasGeometry      = false;
+    bool pooledOrMoving   = false;  // actors, the player's hands, grass, particles, effects with fading pictures
+    bool removed          = false;  // hidden as removed (Verdict::Removed)
+    bool cellDetached     = false;
+};
+
+inline bool KeepsUnseen(const UnseenFacts& f) {
+    return f.destructorHooked && f.hasGeometry && !f.pooledOrMoving && !f.removed && !f.cellDetached;
+}
+
 }  // namespace RemovedRules

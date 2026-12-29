@@ -14,6 +14,9 @@ namespace ImageSpaceBridge {
     // values that changed (RemixRenderer::QueueGameValue).
     void PushOncePerFrame();
 
+    // The sunlight scale of the weather's or location's ImageSpace, without what modifiers add; 0 while not known.
+    float SunlightScale();
+
     // Address of the game's ImageSpaceManager (GameAddr feature ImageSpace), 0 while that is off.
     uintptr_t Manager();
 }

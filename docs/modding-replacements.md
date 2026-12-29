@@ -33,6 +33,8 @@ of mods load side by side.
   [AssetKey] mat_6A9474D3CF7EFDE1 "material|textures/.../fern01_d.dds|textures/.../fern01_n.dds|-" plugin material 0x...
   [AssetKey] light_67E6E264E6A0B5C4 "light|fallout4.esm|01a2b3" hash=0x...
   ```
+- **Pieces your list misses:** with the same setting, a piece of a merged object that has the texture of a listed shape but matches no row is
+  logged once as `[ShapeKeys] unnamed piece ...`, with its fingerprint, size, place and how the merged object was split.
 - **Captures:** a Remix capture names meshes and materials by their keys, so a capture opened in the RTX Remix
   Toolkit already has the right prim names. This is the easiest way to author a replacement.
 - **By hand:** the key is FNV-1a 64 of the name below, after lowercasing ASCII letters, turning `\` into `/` and
@@ -92,7 +94,10 @@ from. It then gets the key of the loose object, so one replacement covers both.
 
 1. Write a text file with one line per shape you replace, `model path|shape name|shape index`, as the key picker logs it.
 2. Run `python tools/shape_keys/make_shape_keys.py "<Fallout 4>\Data" shapes.txt "<your mod>.txt"`.
-3. Ship the result in `Data\FO4Remix\ShapeKeys\`.
+3. Ship the result in `Data\FO4Remix\ShapeKeys\`, and the second list that the tool writes to the folder `PlacedShapes` beside the
+   output's folder in `Data\FO4Remix\PlacedShapes\`. The second one finds the same shapes in baked meshes whose parts are already turned
+   and moved to their place (`[Replacements] SplitPlacedShapes`). It works for scenery that a mod has baked again, as long as the model
+   itself is unchanged.
 
 Many plants and trees have distance levels, which the engine draws as separate pieces of a merged object, all at once
 when you are near. The first one gets the normal key. The others get keys of their own, so that your replacement is not

@@ -154,9 +154,23 @@ void TestNames() {
     Check(OldRuleWouldHide(false, true, kFormDisabled), "old rule: owner disabled");
 }
 
+void TestUnseen() {
+    UnseenFacts f;
+    f.destructorHooked = f.hasGeometry = true;
+    Check(KeepsUnseen(f), "unseen: a loaded lamp behind the player stays");
+    for (bool UnseenFacts::* gone : { &UnseenFacts::pooledOrMoving, &UnseenFacts::removed, &UnseenFacts::cellDetached }) {
+        UnseenFacts g = f;
+        g.*gone = true;
+        Check(!KeepsUnseen(g), "unseen: may go after the time limit");
+    }
+    f.destructorHooked = false;
+    Check(!KeepsUnseen(f), "unseen: without the destructor hook the time limit counts");
+}
+
 }  // namespace
 
 int main() {
+    TestUnseen();
     TestCulledStays();
     TestDrawnAlwaysStays();
     TestRealRemovals();

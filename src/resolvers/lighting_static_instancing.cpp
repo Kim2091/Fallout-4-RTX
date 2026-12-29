@@ -54,7 +54,8 @@ namespace detail {
 //   f[0..11]  rotation, three rows of [x y z 0]
 //   f[12..14] translation, cluster-local (relative to the leaf transform)
 //   f[15]     scale slot (1.0 on every observed record)
-//   f[16..19] extra (bounding sphere); unused here
+//   f[16]     factor on the vertex colour: the part's palette row (1.0 on trees, 0.9 on dark house trim)
+//   f[17..19] uninitialised
 // The vanilla vertex shader fetches records by SV_InstanceID through the
 // SRV. The records share the engine's ROW-VECTOR matrix convention
 // (world = v * M + t, rows = world images of the local axes -- the same

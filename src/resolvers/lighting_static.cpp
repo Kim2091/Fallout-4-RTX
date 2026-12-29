@@ -32,6 +32,7 @@
 #include "../window_lights_game.h"  // [Lights] WindowLights
 #include "../material_layers.h"     // [Materials] MaterialTable
 #include "../picture_colour.h"      // [Materials] SurfaceLayers
+#include "../decal_solid.h"         // [Materials] DecalSolidSurfaces
 #include "../interface3d_capture.h"  // [Overlay] KeepInterface3DOutOfWorld
 #include "f4se/NiObjects.h"
 #include "f4se/NiNodes.h"      // NiNode (parent-chain walk in InstDiag)
@@ -1019,6 +1020,34 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
         }
         if (propFlagsEarly & kFlag_TwoSided) {
             mesh.isTwoSided = true;
+        }
+    }
+    // [Materials] DecalSolidSurfaces (2026-12-16, src/decal_solid.h): a
+    // decal-flagged lighting shape the game draws fully opaque (no blend, no
+    // effective alpha test) is a ground or foundation mesh, not a decal. As a
+    // decal the runtime gave it no surface (unordered TLAS, never opaque) and
+    // the terrain below showed through: Diamond City's market ground
+    // (CommonwealthDefault01_d, alpha test at 0), puddles floating over it.
+    // It stays solid geometry; the test is dropped since it cuts nothing.
+    if (g_config.decalSolidSurfaces && mesh.isDecal && mat && !isEffect && !isEffectFx &&
+        DecalSolid::DrawsSolid(mesh.alphaBlendEnabled, mesh.alphaTestEnabled, mesh.alphaTestType,
+                               mesh.alphaTestRef)) {
+        const bool hadTest = mesh.alphaTestEnabled;
+        const uint8_t refBefore = mesh.alphaTestRef;
+        mesh.isDecal = false;
+        mesh.vertexAlphaModulate = false;
+        mesh.alphaTestEnabled = false;
+        mesh.alphaTestType = DecalSolid::kVkAlways;
+        static std::atomic<int> sSolidLogs{0};
+        if (sSolidLogs.fetch_add(1, std::memory_order_relaxed) < 32) {
+            NiTexture* dt = diffuseSrc;
+            _MESSAGE("FO4RemixPlugin: [Decal] solid surface kept as geometry (the game draws it opaque): "
+                     "shape=\"%s\" diffuse=\"%s\" propFlags=%016llX alphaTest=%d(ref %u) at (%.0f,%.0f,%.0f)",
+                     tri->m_name.c_str() ? tri->m_name.c_str() : "",
+                     (dt && dt->name.c_str()) ? dt->name.c_str() : "",
+                     (unsigned long long)propFlagsEarly, hadTest ? 1 : 0, (unsigned)refBefore,
+                     tri->m_worldTransform.pos.x, tri->m_worldTransform.pos.y,
+                     tri->m_worldTransform.pos.z);
         }
     }
     // Effect emitters: the effect property's bits 26/27 are not the lighting
@@ -2117,6 +2146,21 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
     // ==================================================================
     }
 
+    // [Materials] PaletteRowsPerPart: a merged piece whose parts bring their own palette rows. They were worked out
+    // when its records were read (below, "Rows of merged parts"), which put this shape through the resolver once more.
+    if (state.mergeRowsKnown && paletteBranch && paletteLut && mat &&
+        (state.mergeRows.empty() || state.mergeRows.size() == mesh.vertices.size())) {
+        const float v = PaletteRowV(mat->fLookupScale, state.mergeRow);
+        uint32_t pal = 0xFFFFFFu;
+        if (BsExtraction::SampleLookupColor(mat->spLookupTexture, device, /*u=*/0.75f, v, pal) == 0) {
+            if (paletteRowByte != state.mergeRow || partRows != state.mergeRows) rowGroups = PaletteRowGroups::Groups{};
+            diffuseTint    = pal;
+            paletteRowV    = v;
+            paletteRowByte = state.mergeRow;
+            partRows       = state.mergeRows;
+        }
+    }
+
     TextureSupply newTextures;
     // Alpha-tested and alpha-blended diffuses take the alpha the game samples
     // (DiffuseBC1Alpha): authored alpha, a BC1 cutout's 1-bit alpha, and 1 for
@@ -3153,6 +3197,16 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
             }
             solidShape = anyListed && !meshOverride && ShapeKeys::Solid(fingerprint, diffuseSrc->name.c_str());
         }
+        // [Replacements] SplitPlacedShapes: a baked mesh that holds listed shapes, already placed. Looked for once, with the
+        // game's own texture coordinates; the submit below sends each of them on its own.
+        if (unnamed && mesh.meshAssetName.empty() && !mesh.placedParts && !mesh.uvTransformApplied && !isGrassShape &&
+            !isLandscapeMat && !terrainBaked && !meshOverride && mesh.engineRemap.empty() && !mesh.vertices.empty()) {
+            if (const PlacedShapes::Table* table = ShapeKeys::Placed()) {
+                const PlacedShapes::Vertices v{ mesh.vertices[0].position, mesh.vertices[0].texcoord,
+                                                sizeof(remixapi_HardcodedVertex), mesh.vertices.size() };
+                mesh.placedParts = std::make_shared<const std::vector<PlacedShapes::Part>>(table->Split(v, diffuseSrc->name.c_str()));
+            }
+        }
     }
 
     // After the override fingerprint (raw UVs) and before the merge bake,
@@ -3731,6 +3785,7 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
     std::vector<uint16_t> t7Table;
     uint32_t t7GS = 0;
     bool t7Valid = false;
+    const char* t7Reject = nullptr;  // which check the table failed, for the log
     if (g_config.mergeInstanceExpansion && g_config.gpuInstancingEnabled) {
         // Classify once per drawable (state.mergeLeafKind caches the RTTI
         // walk + substring scan; retrying drawables used to re-pay it every
@@ -4011,6 +4066,7 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
                         t7GS = GS;
                         t7Valid = true;
                     } while (false);
+                    t7Reject = rej;
                     if (t7Defer && state.mergeT7Deferrals < 240) {
                         // Transient by definition (pending-upload counter or
                         // an async table readback in flight); retry the
@@ -4028,6 +4084,40 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
                         ResolverTrace::g_lastStep.store(Trace::kPendingDefer,
                                                         std::memory_order_relaxed);
                         return false;
+                    }
+                }
+                // ---- Rows of merged parts ([Materials] PaletteRowsPerPart) ----
+                // The game's vertex shader multiplies the vertex colour by the 17th value of the part's record. For
+                // painted things that is the part's palette row, e.g. 0.9 = the dark trim of a house; without it the
+                // trim was white. Known only here, after the textures were chosen, so the shape is resolved once more.
+                if (g_config.paletteRowsPerPart && paletteBranch && paletteLut && mat && !state.mergeRowsKnown) {
+                    bool same = true;
+                    for (const auto& rec : instRecords) same = same && std::fabs(rec[16] - instRecords[0][16]) < 0.001f;
+                    if (t7Valid || same) {
+                        std::vector<uint8_t> rows = partRows;
+                        const uint8_t row = PaletteRowGroups::ScaleRows(
+                            mesh.indices.data(), mesh.indices.size(), mesh.vertices.size(), (uint8_t)paletteRowByte, rows,
+                            [&](size_t t) { return t7Valid ? (size_t)t7Table[t / t7GS] : (size_t)0; },
+                            [&](size_t r) { return r < instRecords.size() ? instRecords[r][16] : 1.0f; });
+                        const bool changes = row != (uint8_t)paletteRowByte || rows != partRows;
+                        state.mergeRowsKnown = true;
+                        state.mergeRow       = row;
+                        state.mergeRows      = std::move(rows);
+                        static std::atomic<uint32_t> sSeen{0}, sChanged{0};
+                        const uint32_t seen = sSeen.fetch_add(1, std::memory_order_relaxed) + 1;
+                        const uint32_t changed = sChanged.fetch_add(changes ? 1 : 0, std::memory_order_relaxed) + (changes ? 1 : 0);
+                        if ((changes && changed <= 32) || seen % 250 == 0) {
+                            _MESSAGE("FO4RemixPlugin: [PaletteRows] merged piece diffuse=\"%s\" parts=%zu factor of the first=%.3f "
+                                     "row %u -> %u%s (%u of %u merged painted pieces take another row)",
+                                     diffuseSrc && diffuseSrc->name.c_str() ? diffuseSrc->name.c_str() : "", instRecords.size(),
+                                     instRecords[0][16], paletteRowByte, (unsigned)row,
+                                     state.mergeRows.empty() ? "" : " and others", changed, seen);
+                        }
+                        if (changes) {
+                            stashPhase1Cache();
+                            ResolverTrace::g_lastStep.store(Trace::kPendingDefer, std::memory_order_relaxed);
+                            return false;
+                        }
                     }
                 }
                 // Multi-segment shapes: ask DrawCapture for the engine's own
@@ -4104,6 +4194,93 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
                 }
             }
         }
+    }
+
+    // [Replacements] SplitPlacedShapes: every listed shape in the baked mesh becomes a piece of its own, in its own space and
+    // with a placement record, as the pieces of a merge-instanced shape have. What is left is one more piece, unmoved.
+    struct PlacedPiece { uint32_t triStart, triCount; const std::string* name; };
+    std::vector<PlacedPiece> placedPieces;
+    if (instRecords.empty() && mesh.placedParts && !mesh.placedParts->empty() && !mesh.hasSkinning && g_config.gpuInstancingEnabled &&
+        g_config.mergeInstanceExpansion) {
+        const std::vector<PlacedShapes::Part>& parts = *mesh.placedParts;
+        constexpr uint32_t kRest = UINT32_MAX;
+        std::vector<uint32_t> partOf(mesh.vertices.size(), kRest);
+        for (size_t p = 0; p < parts.size(); ++p) {
+            std::fill_n(partOf.begin() + parts[p].firstVertex, parts[p].vertexCount, (uint32_t)p);
+        }
+        std::vector<std::vector<uint32_t>> triangles(parts.size() + 1);
+        bool whole = true;  // no triangle may join two shapes
+        for (size_t t = 0; t + 2 < mesh.indices.size() && whole; t += 3) {
+            const uint32_t a = mesh.indices[t], b = mesh.indices[t + 1], c = mesh.indices[t + 2];
+            if (a == b || b == c || a == c) continue;  // filler
+            whole = a < partOf.size() && b < partOf.size() && c < partOf.size() && partOf[a] == partOf[b] && partOf[a] == partOf[c];
+            if (whole) {
+                std::vector<uint32_t>& to = triangles[partOf[a] == kRest ? parts.size() : partOf[a]];
+                to.insert(to.end(), { a, b, c });
+            }
+        }
+        if (whole) {
+            mesh.indices.clear();
+            size_t rest = 0;
+            for (size_t p = 0; p < triangles.size(); ++p) {
+                if (triangles[p].empty()) continue;
+                std::array<float, 20> record = {};
+                record[0] = record[5] = record[10] = record[15] = 1.0f;
+                if (p < parts.size()) {
+                    const PlacedShapes::Part& part = parts[p];
+                    // The records hold row vectors: the turn's columns are their rows.
+                    for (int i = 0; i < 3; ++i) {
+                        for (int j = 0; j < 3; ++j) record[i * 4 + j] = part.turn[j * 3 + i];
+                        record[12 + i] = part.shift[i];
+                    }
+                    record[15] = part.scale;
+                    for (uint32_t v = part.firstVertex; v < part.firstVertex + part.vertexCount; ++v) {
+                        PlacedShapes::Unplace(part, mesh.vertices[v].position, mesh.vertices[v].normal);
+                    }
+                } else {
+                    rest = triangles[p].size() / 3;
+                }
+                placedPieces.push_back({ (uint32_t)(mesh.indices.size() / 3), (uint32_t)(triangles[p].size() / 3),
+                                         p < parts.size() ? &parts[p].name : nullptr });
+                instRecords.push_back(record);
+                mesh.indices.insert(mesh.indices.end(), triangles[p].begin(), triangles[p].end());
+            }
+            instRowVector = true;
+            static uint32_t sMeshes = 0;
+            static uint64_t sParts = 0;
+            sParts += parts.size();
+            if (++sMeshes <= 24 || sMeshes % 200 == 0) {
+                _MESSAGE("FO4RemixPlugin: [ShapeKeys] baked mesh split: \"%s\" %zu listed shapes, first \"%s\" scale %.2f, %zu triangles left "
+                         "over (%u meshes, %llu shapes so far)", diffuseSrc && diffuseSrc->name.c_str() ? diffuseSrc->name.c_str() : "",
+                         parts.size(), parts[0].name.c_str(), parts[0].scale, rest, sMeshes, (unsigned long long)sParts);
+            }
+        }
+    }
+
+    // [Replacements] LogAssetKeys: a shape, or a piece of a merged one, that no mod names although one replaces its texture, and
+    // how the shape was split. Each piece once.
+    const auto noteUnnamed = [&](uint64_t fingerprint, size_t piece, size_t pieces) {
+        static std::unordered_set<uint64_t> s_seen;
+        if (!g_config.logAssetKeys || !ShapeKeys::Any() || !diffuseSrc || s_seen.size() >= 600 ||
+            !ShapeKeys::Lists(diffuseSrc->name.c_str()) || !s_seen.insert(fingerprint).second) return;
+        float low[3] = { 1e30f, 1e30f, 1e30f }, high[3] = { -1e30f, -1e30f, -1e30f };
+        for (const auto& v : mesh.vertices) {
+            for (int k = 0; k < 3; ++k) { low[k] = (std::min)(low[k], v.position[k]); high[k] = (std::max)(high[k], v.position[k]); }
+        }
+        char leaf[64] = "";
+        SemanticCapture::GetLeafClassName(reinterpret_cast<void*>(tri), leaf, sizeof(leaf));
+        _MESSAGE("FO4RemixPlugin: [ShapeKeys] unnamed piece %016llx \"%s\" piece %zu of %zu vertices=%zu triangles=%zu "
+                 "low=(%.2f,%.2f,%.2f) high=(%.2f,%.2f,%.2f) shape=0x%llX at (%.0f,%.0f,%.0f) records=%zu bands=[%u,%u,%u] split by %s%s | %s \"%s\"",
+                 (unsigned long long)fingerprint, diffuseSrc->name.c_str(), piece, pieces, mesh.vertices.size(), mesh.indices.size() / 3,
+                 low[0], low[1], low[2], high[0], high[1], high[2], (unsigned long long)hash,
+                 tri->m_worldTransform.pos.x, tri->m_worldTransform.pos.y, tri->m_worldTransform.pos.z, instRecords.size(),
+                 instSegTris[0], instSegTris[1], instSegTris[2],
+                 instRecords.empty() ? "nothing: no placement records" : t7Valid ? "the game's table" : "guess, table refused: ",
+                 instRecords.empty() || t7Valid || !t7Reject ? "" : t7Reject,
+                 leaf, tri->m_name.c_str() ? tri->m_name.c_str() : "");
+    };
+    if (instRecords.empty() && mesh.meshAssetName.empty() && !isSkinned && g_config.logAssetKeys) {
+        noteUnnamed(MeshOverride::Fingerprint(mesh.vertices, mesh.indices), 0, 1);
     }
 
     // ---- Submit to Remix ----
@@ -4339,7 +4516,11 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
             // single identity record: the background watch needs the REAL
             // record count for its desc-verified SRV matching.
             const uint32_t realRecCount = (uint32_t)instRecords.size();
-            if (t7Valid) {
+            if (!placedPieces.empty()) {
+                for (size_t p = 0; p < placedPieces.size(); ++p) {
+                    t7Segs.push_back({ placedPieces[p].triStart, placedPieces[p].triCount, p, 1 });
+                }
+            } else if (t7Valid) {
                 // Take 13 (2026-07-06): engine-exact per-RECORD expansion
                 // from the CPU-resident u16 group->record table. The
                 // engine's VS transforms each GS-triangle group by ITS OWN
@@ -4601,7 +4782,9 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
         // mirror fix, which may have been the real culprit -- single-sided
         // merges (with the per-instance det flip below re-enabled) would be
         // a real path-tracing perf win if the content winding holds up.
-        mesh.isTwoSided = g_config.mergeTwoSided;
+        // With it off, each piece follows its own material, as the game's rasterizer does: signs are two
+        // plates in one plane that face opposite ways, and double-sided the back shows through the front.
+        if (g_config.mergeTwoSided && placedPieces.empty()) mesh.isTwoSided = true;
         const std::vector<uint32_t> fullIndices = std::move(mesh.indices);
         const std::vector<remixapi_HardcodedVertex> fullVertices = std::move(mesh.vertices);
         const bool fullHasBlend =
@@ -4725,8 +4908,12 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
             const uint64_t pieceFingerprint = ShapeKeys::Any() || anyListed
                 ? MeshOverride::Fingerprint(mesh.vertices, mesh.indices) : 0;
             if (ShapeKeys::Any()) {
-                if (const std::string* name = ShapeKeys::Find(pieceFingerprint, segDiffuseName)) {
+                if (!placedPieces.empty() && placedPieces[s].name) {
+                    mesh.meshAssetName = *placedPieces[s].name;
+                } else if (const std::string* name = ShapeKeys::Find(pieceFingerprint, segDiffuseName)) {
                     mesh.meshAssetName = *name;
+                } else {
+                    noteUnnamed(pieceFingerprint, (size_t)s, (size_t)segN);
                 }
             }
             // [Materials] SolidShapes and OpaqueWithoutHoles, piece by piece.
@@ -4795,7 +4982,7 @@ bool TryResolveStatic(SemanticCapture::DrawableState& state,
                 if (dup) continue;
                 float m[12], comp[12];
                 DecodeInstanceRecord(instRecords[sd.recStart + k].data(), instRowVector,
-                                     g_config.mergeInstanceConjugate, m);
+                                     placedPieces.empty() && g_config.mergeInstanceConjugate, m);
                 ComposeLeafInstance(W, m, comp);
                 // Mirrored instance (composed 3x3 det < 0): the record adds
                 // a reflection on top of the Beth->Remix mirror the parse

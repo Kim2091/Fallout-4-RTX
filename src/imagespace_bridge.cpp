@@ -161,7 +161,7 @@ bool GameDrawsRadialBlur(float strength) {
 }
 
 struct State {
-    float hdr[9];          // +0x80..+0xA0; hdr[3] is the bloom scale
+    float hdr[9];          // +0x80..+0xA0; hdr[3] is the bloom scale, hdr[6] the sunlight scale
     float radialExtra[7];  // +0xF4..+0x10C: ramp up, start, ramp down, down start, centre u v, unknown
     float cinematic[3];
     float tint[4];   // amount, r, g, b
@@ -231,6 +231,7 @@ struct Base {
     float tint[4] = { 0, 1, 1, 1 };
     float radial = 0.0f;  // the resting radial blur strength
     float bloom = 0.0f;   // the resting bloom scale
+    float sunlight = 0.0f;  // the resting sunlight scale
 };
 Base     g_base;
 uint64_t g_lastTick = 0;
@@ -238,6 +239,10 @@ uint64_t g_lastTransientTick = 0;
 constexpr uint64_t kTransientHoldMs = 12000;
 
 }  // namespace
+
+float ImageSpaceBridge::SunlightScale() {
+    return g_base.valid ? g_base.sunlight : 0.0f;
+}
 
 void ImageSpaceBridge::PushOncePerFrame() {
     const uintptr_t manager = Manager();
@@ -267,6 +272,7 @@ void ImageSpaceBridge::PushOncePerFrame() {
     s.blur = Clean(s.blur, 0, 16, 0);
     s.radial = Clean(s.radial, 0, 1, 0);
     const float bloomScale = Clean(s.hdr[3], 0, 16, 0);
+    const float sunlightScale = Clean(s.hdr[6], 0, 64, 0);
     if (!g_logged) {
         g_logged = true;
         CheckEffectModules();
@@ -303,6 +309,7 @@ void ImageSpaceBridge::PushOncePerFrame() {
             for (int k = 0; k < 4; ++k) g_base.tint[k] = s.tint[k];
             g_base.radial = s.radial;
             g_base.bloom = bloomScale;
+            g_base.sunlight = sunlightScale;
             g_base.valid = true;
         }
     } else if (!transient) {
@@ -311,6 +318,7 @@ void ImageSpaceBridge::PushOncePerFrame() {
         for (int k = 0; k < 4; ++k) g_base.tint[k] += (s.tint[k] - g_base.tint[k]) * w;
         g_base.radial += (s.radial - g_base.radial) * w;
         g_base.bloom += (bloomScale - g_base.bloom) * w;
+        g_base.sunlight += (sunlightScale - g_base.sunlight) * w;
     }
 
     // The base: the runtime's color grade.

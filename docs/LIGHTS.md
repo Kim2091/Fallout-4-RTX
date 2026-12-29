@@ -285,6 +285,10 @@ hue into the texture when it uploads it (`LightRules::GlowTint`) and sends the s
 materials with a glow map have a coloured one. A colour that a controller or the hour changes has 16 steps per channel, so a
 sunset makes only a few textures.
 
+`[Emissive] SkipFaintGlow` (on): a glow map with a strength below 0.015 does not emit. The game shows nothing of it, but the exposure
+of a dark night (about 9 stops) made it white. Of the 104 official materials with a lit glow map these are five: the road signs
+(0.006), the vulture, the young radroach and two of gore; fifteen more have a strength of 0.
+
 Not every self-lit material is a glow. The streaks and stains on building walls are effect-shader cards with a decal
 flag, alpha blending and no Effect_Lighting flag: the game draws them at their own color, the plugin lights them like the
 wall (`[Materials] DecalStripEmissive`, on). In the official models every blended, non-additive effect decal is a stain,

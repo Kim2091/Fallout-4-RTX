@@ -299,6 +299,11 @@ uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
 uint32_t u32(const uint8_t* p) { return uint32_t(u16(p)) | uint32_t(u16(p + 2)) << 16; }
 void put16(std::vector<uint8_t>& o, uint16_t v) { o.push_back(uint8_t(v)); o.push_back(uint8_t(v >> 8)); }
 void put32(std::vector<uint8_t>& o, uint32_t v) { put16(o, uint16_t(v)); put16(o, uint16_t(v >> 16)); }
+void put64(std::vector<uint8_t>& o, uint64_t v) { put32(o, uint32_t(v)); put32(o, uint32_t(v >> 32)); }
+
+// A zip holds positions from this one on, and this many files or more, only in the Zip64 fields. Windows, Vortex and Mod Organizer 2 read those too.
+constexpr uint64_t kZip64From = 0xffffffffull;
+constexpr size_t kZip64Files = 0xffffu;
 
 std::vector<Entry> listZip(File& in, size_t part, const std::string& name) {
   const Failure bad(name + " is not a zip this program can read.");
@@ -353,19 +358,18 @@ void joinParts(const Release& release, const std::vector<std::wstring>& paths, c
   std::vector<std::unique_ptr<File>> parts;
   std::vector<Entry> entries;
   std::set<std::string> names;
-  uint64_t total = 0, headers = 22;
+  uint64_t total = 0, headers = 22 + 56 + 20;
   for (const std::wstring& path : paths) {
     parts.push_back(std::make_unique<File>(path, false));
     for (Entry& e : listZip(*parts.back(), parts.size() - 1, narrow(path))) {
       const std::string place = placeInZip(e.name, mo2);
       if (place.empty() || !names.insert(place).second) continue;  // a small file that several parts carry
       total += e.packed;
-      headers += 30 + 46 + 2 * place.size();
+      headers += 30 + 46 + 12 + 2 * place.size();
       entries.push_back(std::move(e));
     }
   }
-  report("Putting " + std::to_string(entries.size()) + " files together, " + std::to_string(total + headers) + " bytes");
-  if (total + headers >= 0xffffffffull || entries.size() >= 0xffffu) throw Failure("The finished zip would be too large.");
+  report("Putting " + std::to_string(entries.size()) + " files together, " + std::to_string(total) + " bytes");
   ULARGE_INTEGER free{};
   const std::wstring folder = target.substr(0, target.find_last_of(L"\\/") + 1);
   if (GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) && free.QuadPart < total + headers)
@@ -399,10 +403,19 @@ void joinParts(const Release& release, const std::vector<std::wstring>& paths, c
       header.insert(header.end(), fields.begin(), fields.end());
       header.insert(header.end(), place.begin(), place.end());
       put(header.data(), header.size());
-      put32(list, 0x02014b50u); put16(list, 20);
+      // Only a file that starts beyond 4 GB gets a Zip64 field, so that a smaller zip stays the same as before.
+      const bool beyond = at >= kZip64From;
+      if (beyond) {
+        fields[0] = 45;
+        fields[fields.size() - 2] = 12;
+      }
+      put32(list, 0x02014b50u); put16(list, beyond ? 45 : 20);
       list.insert(list.end(), fields.begin(), fields.end());
-      put16(list, 0); put16(list, 0); put16(list, 0); put32(list, 0); put32(list, uint32_t(at));
+      put16(list, 0); put16(list, 0); put16(list, 0); put32(list, 0); put32(list, beyond ? 0xffffffffu : uint32_t(at));
       list.insert(list.end(), place.begin(), place.end());
+      if (beyond) {
+        put16(list, 1); put16(list, 8); put64(list, at);
+      }
       for (uint64_t left = e.packed; left;) {
         checkCancel();
         const size_t n = size_t(std::min<uint64_t>(left, block.size()));
@@ -414,8 +427,14 @@ void joinParts(const Release& release, const std::vector<std::wstring>& paths, c
       at += header.size() + e.packed;
     }
     std::vector<uint8_t> end;
-    put32(end, 0x06054b50u); put16(end, 0); put16(end, 0); put16(end, uint16_t(entries.size())); put16(end, uint16_t(entries.size()));
-    put32(end, uint32_t(list.size())); put32(end, uint32_t(at)); put16(end, 0);
+    if (at >= kZip64From || entries.size() >= kZip64Files) {
+      put32(end, 0x06064b50u); put64(end, 44); put16(end, 45); put16(end, 45); put32(end, 0); put32(end, 0);
+      put64(end, entries.size()); put64(end, entries.size()); put64(end, list.size()); put64(end, at);
+      put32(end, 0x07064b50u); put32(end, 0); put64(end, at + list.size()); put32(end, 1);
+    }
+    const uint16_t files = uint16_t(std::min(entries.size(), kZip64Files));
+    put32(end, 0x06054b50u); put16(end, 0); put16(end, 0); put16(end, files); put16(end, files);
+    put32(end, uint32_t(list.size())); put32(end, uint32_t(std::min(at, kZip64From))); put16(end, 0);
     put(list.data(), list.size());
     put(end.data(), end.size());
     out.flush();
@@ -558,6 +577,11 @@ void checkSpace(const Release& release, const std::wstring& parts, const std::ws
   for (const Made& m : release.made) {
     if (m.name == (mo2 ? "mo2" : "vortex")) zip = m.size;
   }
+  // Said before a long download: such a drive takes no file of 4 GB or more.
+  wchar_t root[MAX_PATH + 1] = {}, system[32] = {};
+  GetVolumePathNameW(out.c_str(), root, MAX_PATH);
+  if (zip >= kZip64From && GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, nullptr, system, 32) && startsWith(narrow(system), "FAT"))
+    throw Failure("The finished zip is larger than 4 GB, and the drive of " + narrow(out) + " (" + narrow(system) + ") cannot hold such a file. Use a folder on another drive.");
   const auto room = [](const std::wstring& folder, uint64_t needed) {
     ULARGE_INTEGER free{};
     if (!GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) || free.QuadPart >= needed) return;

@@ -28,8 +28,14 @@
 #include <istream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+
+namespace PlacedShapes { class Table; }
 
 namespace ShapeKeys {
+    // The texture path after its last "textures\", in lower case.
+    std::string DiffusePart(const std::string& path);
+
     class Table {
     public:
         // Returns the number of rows read. Each bad line adds one to rejected.
@@ -37,16 +43,22 @@ namespace ShapeKeys {
         size_t Read(std::istream& in, size_t& rejected);
         // The name listed for this mesh, or null.
         const std::string* Find(uint64_t fingerprint, const char* diffuse) const;
+        // Whether any row has this texture, whatever its fingerprint.
+        bool Lists(const char* diffuse) const;
         bool empty() const { return m_names.empty(); }
         size_t size() const { return m_names.size(); }
 
     private:
         std::unordered_map<std::string, std::string> m_names;
+        std::unordered_set<std::string> m_pictures;
     };
 
     // Game thread. The listed name of a mesh, or null. Reads the files on
     // first use.
     const std::string* Find(uint64_t fingerprint, const char* diffuse);
+    // Game thread. Whether a mod replaces some shape with this texture. A piece
+    // with such a texture and no name was probably missed.
+    bool Lists(const char* diffuse);
     // Game thread. False when no file lists anything, so callers can skip the
     // fingerprint.
     bool Any();
@@ -54,4 +66,8 @@ namespace ShapeKeys {
     // Game thread. Whether SolidShapes lists this mesh.
     bool Solid(uint64_t fingerprint, const char* diffuse);
     bool AnySolid();
+
+    // Game thread. The shapes to look for in baked meshes, or null when there
+    // are none or [Replacements] SplitPlacedShapes is off.
+    const PlacedShapes::Table* Placed();
 }

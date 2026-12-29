@@ -5709,6 +5709,29 @@ SeedWalk::Culled ClassifyCulledNode(uintptr_t obj, uint64_t fl, bool unskipRooms
     return SeedWalk::ClassifyCulled(f);
 }
 
+// Whether this node is the model of a reference that is disabled or deleted
+// (a holiday decoration out of season, a quest's later state). The game does
+// not always mark the model's node as culled then, it just never draws it.
+bool OwnerSwitchedOff(uintptr_t obj, uint64_t fl) {
+    if (!(fl & kNiFlagTopFadeNode)) return false;
+    uint64_t owner = 0, formFlags = 0;
+    if (!PeekQwordGuarded(obj + kOffFadeNodeOwner, &owner) || !owner ||
+        !PeekQwordGuarded(static_cast<uintptr_t>(owner) + kOffRefrFormFlags, &formFlags) ||
+        !(formFlags & kFormDisabledOrDeleted)) {
+        return false;
+    }
+    static std::unordered_set<uint32_t> s_logged;  // game thread only
+    uint64_t idWord = 0;
+    if (s_logged.size() < 48 && PeekQwordGuarded(static_cast<uintptr_t>(owner) + Layout::TESForm::kFormID, &idWord) &&
+        s_logged.insert(static_cast<uint32_t>(idWord)).second) {
+        char name[64] = {};
+        PeekNameGuarded(reinterpret_cast<void*>(obj), name, sizeof(name));
+        _MESSAGE("FO4RemixPlugin: [SeedNearby] left out: reference %08X \"%s\" is switched off in the game (flags %08X)",
+                 static_cast<uint32_t>(idWord), name, static_cast<uint32_t>(formFlags));
+    }
+    return true;
+}
+
 constexpr size_t kNearbyMaxNodes = 200000;
 
 void CollectNearbyLeaves(uintptr_t root, const float player[3], const NearbyWalkOpts& opt,
@@ -5738,6 +5761,9 @@ void CollectNearbyLeaves(uintptr_t root, const float player[3], const NearbyWalk
         } else if ((fl & kNiFlagAppCulled) && forcedRoot) {
             st.culled.Add(SeedWalk::Culled::WalkRoom, nullptr);
             via |= kViaCulled;
+        } else if (OwnerSwitchedOff(obj, fl)) {
+            st.culled.Add(SeedWalk::Culled::SkipDisabled, nullptr);
+            continue;
         }
         // Node bounds are world bounds of the whole subtree: prune subtrees
         // that cannot reach the sphere around the player.
@@ -5753,7 +5779,8 @@ void CollectNearbyLeaves(uintptr_t root, const float player[3], const NearbyWalk
         if (boundOk) {
             const float dx = b[0] - player[0], dy = b[1] - player[1], dz = b[2] - player[2];
             dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (opt.radius > 0.0f && dist - b[3] > opt.radius) continue;
+            // Never the root itself: its bound can be stale right after a jump, and the walk would find nothing.
+            if (head > 1 && opt.radius > 0.0f && dist - b[3] > opt.radius) continue;
         }
         const uint8_t kind = SeedClassOf(obj);
         if (kind == 2) {
@@ -8262,6 +8289,7 @@ void SemanticCapture::Tick(ID3D11Device* device) {
 
     const uint64_t now = currentFrame;
     uint32_t evicted = 0;
+    uint32_t unseenKept = 0;  // past the time limit but still loaded
     uint32_t submittedCount = 0;
     uint32_t pendingCount = 0;
     uint32_t parkedCount = 0;
@@ -8809,10 +8837,26 @@ void SemanticCapture::Tick(ID3D11Device* device) {
         // one merely out of view for 20 minutes is still attached.
         const bool lodTtlExempt = g_config.cullingLodEngineResidency &&
             g_lifetimeHooked.load(std::memory_order_relaxed) && g_config.engineLifetime;
+        // Loaded objects stay however long the engine has not drawn them (RemovedRules::KeepsUnseen). Until 2026-12-28 they went after
+        // ttlFrames, about 10 minutes at 115 fps: a lamp behind the player went out while they stood in its room.
+        const bool lifetimeOwned = g_lifetimeHooked.load(std::memory_order_relaxed) && g_config.engineLifetime;
+        const auto keepsUnseen = [&](const SemanticCapture::DrawableState& st) {
+            RemovedRules::UnseenFacts f;
+            f.destructorHooked = lifetimeOwned;
+            f.hasGeometry = st.geometry != nullptr;
+            f.pooledOrMoving = st.isSkinnedActor || st.isViewModel || st.isGrass || st.animatedAlpha ||
+                               st.resolverKind == SemanticCapture::ResolverKind::Particles;
+            f.removed = st.sceneGone;
+            f.cellDetached = st.cellResidency == 2;
+            return RemovedRules::KeepsUnseen(f);
+        };
         for (auto it = g_drawableMap.begin(); it != g_drawableMap.end();) {
             const uint64_t age = (now > SeenFrame(it->second))
                 ? (now - SeenFrame(it->second)) : 0;
-            if (age > ttlFrames &&
+            const bool unseenLong = age > ttlFrames;
+            const bool keptLoaded = unseenLong && keepsUnseen(it->second);
+            if (keptLoaded) ++unseenKept;
+            if (unseenLong && !keptLoaded &&
                 !(lodTtlExempt && (it->second.isLODChunk || it->second.lodSeeded))) {
                 it = evictEntry(it);
                 ++evicted;
@@ -8884,11 +8928,11 @@ void SemanticCapture::Tick(ID3D11Device* device) {
     const size_t geoDups = (entriesWithGeo > distinctGeoPtrs)
         ? (entriesWithGeo - distinctGeoPtrs) : 0;
     _MESSAGE("FO4RemixPlugin: [SemCapture] uniqueDrawables=%zu totalFires=%llu "
-             "evictedThisSweep=%u submitted=%u pending=%u parked=%u "
+             "evictedThisSweep=%u unseenKept=%u submitted=%u pending=%u parked=%u "
              "blacklisted=%u distinctGeoPtrs=%zu entriesWithGeo=%zu geoDups=%zu",
              unique,
              (unsigned long long)g_totalFires.load(std::memory_order_relaxed),
-             evicted, submittedCount, pendingCount, parkedCount,
+             evicted, unseenKept, submittedCount, pendingCount, parkedCount,
              blacklistedCount, distinctGeoPtrs, entriesWithGeo, geoDups);
 
     _MESSAGE("FO4RemixPlugin: [SemCapture] pendingByGate "

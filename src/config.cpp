@@ -339,6 +339,7 @@ void LoadConfigFrom(const char* iniPath) {
     g_config.emissiveGlowMapsEnabled = GetIniBool("Emissive", "GlowMapsEnabled", true, dllPath);
     g_config.glowMapEngineEmit       = GetIniBool("Emissive", "GlowMapEngineEmit", true, dllPath);
     g_config.glowMapColor            = GetIniBool("Emissive", "GlowMapColor", true, dllPath);
+    g_config.skipFaintGlow           = GetIniBool("Emissive", "SkipFaintGlow", true, dllPath);
     g_config.honorTextureClamp       = GetIniBool("Materials", "HonorTextureClamp", true, dllPath);
     g_config.solidShapes             = GetIniBool("Materials", "SolidShapes", true, dllPath);
     g_config.opaqueWithoutHoles      = GetIniBool("Materials", "OpaqueWithoutHoles", true, dllPath);
@@ -675,6 +676,8 @@ void LoadConfigFrom(const char* iniPath) {
     g_config.decalBlendRemap        = GetIniBool("Materials", "DecalBlendRemap",        true,  dllPath);
     g_config.decalStripEmissive     = GetIniBool("Materials", "DecalStripEmissive",     true,  dllPath);
     g_config.decalVertexAlpha       = GetIniBool("Materials", "DecalVertexAlpha",       true,  dllPath);
+    g_config.decalSolidSurfaces     = GetIniBool("Materials", "DecalSolidSurfaces",     true,  dllPath);
+    g_config.separatePlates         = GetIniBool("Materials", "SeparatePlates",         true,  dllPath);
     g_config.paletteVertexAlpha     = GetIniBool("Materials", "PaletteVertexAlpha",     true,  dllPath);
     g_config.paletteRowsPerPart     = GetIniBool("Materials", "PaletteRowsPerPart",     true,  dllPath);
     g_config.litVertexAlpha         = GetIniBool("Materials", "LitVertexAlpha",         true,  dllPath);
@@ -706,10 +709,10 @@ void LoadConfigFrom(const char* iniPath) {
     _MESSAGE("FO4RemixPlugin: Materials - FaceGenRuntimeTextures=%d",
              g_config.faceGenRuntimeTextures ? 1 : 0);
     _MESSAGE("FO4RemixPlugin: Materials - DecalFix parts: DynamicFlag=%d AlphaTestBlend=%d BlendRemap=%d "
-             "StripEmissive=%d VertexAlpha=%d",
+             "StripEmissive=%d VertexAlpha=%d | DecalSolidSurfaces=%d",
              g_config.decalDynamicFlag ? 1 : 0, g_config.decalAlphaTestBlend ? 1 : 0,
              g_config.decalBlendRemap ? 1 : 0, g_config.decalStripEmissive ? 1 : 0,
-             g_config.decalVertexAlpha ? 1 : 0);
+             g_config.decalVertexAlpha ? 1 : 0, g_config.decalSolidSurfaces ? 1 : 0);
     // [Skin] (2026-09-26, the research notes)
     g_config.skinEnabled            = GetIniBool("Skin", "Enabled",          false, dllPath);
     g_config.skinSeamFix            = GetIniBool("Skin", "SeamFix",          true,  dllPath);
@@ -1095,9 +1098,11 @@ void LoadConfigFrom(const char* iniPath) {
     g_config.stableMaterialKeys = GetIniBool("Replacements", "StableMaterialKeys", true,  dllPath);
     g_config.stableLightKeys    = GetIniBool("Replacements", "StableLightKeys",    true,  dllPath);
     g_config.logAssetKeys       = GetIniBool("Replacements", "LogAssetKeys",       false, dllPath);
+    g_config.splitPlacedShapes  = GetIniBool("Replacements", "SplitPlacedShapes",  true,  dllPath);
     _MESSAGE("FO4RemixPlugin: Replacements - StableMeshKeys=%d StableMaterialKeys=%d StableLightKeys=%d "
-             "LogAssetKeys=%d", g_config.stableMeshKeys ? 1 : 0, g_config.stableMaterialKeys ? 1 : 0,
-             g_config.stableLightKeys ? 1 : 0, g_config.logAssetKeys ? 1 : 0);
+             "LogAssetKeys=%d SplitPlacedShapes=%d", g_config.stableMeshKeys ? 1 : 0, g_config.stableMaterialKeys ? 1 : 0,
+             g_config.stableLightKeys ? 1 : 0, g_config.logAssetKeys ? 1 : 0,
+             g_config.splitPlacedShapes ? 1 : 0);
     g_config.terrainBlendLayers        = GetIniBool("Terrain", "BlendLayers", true, dllPath);
     g_config.terrainBakeSize           = GetIniUInt("Terrain", "BakeSize", 512, dllPath);
     if (g_config.terrainBakeSize < 128)  g_config.terrainBakeSize = 128;

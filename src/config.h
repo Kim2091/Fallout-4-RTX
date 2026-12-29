@@ -581,6 +581,10 @@ struct PluginConfig {
     // material's emit colour, as in the engine (red cage bulbs, warm subway
     // lamps). Needs GlowMapEngineEmit. Read when a shape resolves.
     bool  glowMapColor;
+    // [Emissive] SkipFaintGlow (default true): a glow map the game draws too
+    // faintly to see does not emit (LightRules::GlowTooFaint). Needs
+    // GlowMapEngineEmit. Read when a shape resolves.
+    bool  skipFaintGlow;
     // [Materials] HonorTextureClamp (default true): sample with the material's
     // eTextureClampMode (BGSM tile flags) instead of always repeating.
     bool  honorTextureClamp;
@@ -1354,6 +1358,15 @@ struct PluginConfig {
     bool  decalBlendRemap;      // additive/premultiplied -> plain blending
     bool  decalStripEmissive;   // no emission without a glow map; stain cards (effect decals) do not emit
     bool  decalVertexAlpha;     // vertex alpha fades the decal
+    // [Materials] DecalSolidSurfaces (2026-12-16, src/decal_solid.h): a
+    // decal-flagged lighting shape the game draws fully opaque (no blend, no
+    // alpha test that can cut) is a ground/foundation mesh and is sent as
+    // solid geometry, not as a decal. Independent of DecalFix. Default true.
+    bool  decalSolidSurfaces;
+    // [Materials] SeparatePlates (2026-12-28, src/plate_order.h): plates of one mesh that
+    // face opposite ways and lie in almost one plane are moved a hair apart, so that the
+    // back never lies in front of the front. Default true.
+    bool  separatePlates;
     // Converted path only: reproduce the pre-2026-09 channel choice (gloss
     // from G for BC5 but 1 - R, i.e. the SPECULAR channel, for every other
     // format). A/B switch; default false = gloss from G for all formats.
@@ -1647,6 +1660,10 @@ struct PluginConfig {
     bool     stableMaterialKeys;
     bool     stableLightKeys;
     bool     logAssetKeys;
+    //   SplitPlacedShapes  -- find the shapes of replacement mods in baked
+    //                         meshes whose vertices are already placed
+    //                         (placed_shapes.h, default true).
+    bool     splitPlacedShapes;
 
     // [Terrain] (2026-09-23 terrain-blend fix). Full-detail landscape
     // quadrants (BSLightingShaderMaterialLandscape) blend up to four texture

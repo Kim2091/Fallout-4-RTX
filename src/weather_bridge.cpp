@@ -1,7 +1,9 @@
 #include "weather_bridge.h"
 #include "bs_extraction.h"
 #include "config.h"
+#include "exposure_step.h"
 #include "game_addresses.h"
+#include "imagespace_bridge.h"
 #include "layout/moon.h"
 #include "layout/ni_av_object.h"
 #include "layout/shadow_scene_node.h"
@@ -1194,15 +1196,19 @@ namespace {
     // exposure bias: auto exposure would otherwise meter an overcast day as bright as a sunny one. The game's
     // tonemap is steeper than Remix's around mid grey, so the light ratio is scaled (ExposureStrength). By day
     // only: the halo meter's night compensation already darkens the night. Never brightens past a clear noon by
-    // much. Below the horizon the twilight lift (TwilightExposure) brings the game's bright dusk and dawn.
+    // much. Weathers the game brightens again with its sunlight scale keep part of that (exposure_step.h). Below the horizon the twilight lift (TwilightExposure) brings the game's bright dusk and dawn.
     void PushExposureBias(const GameSkyLook& s, float sunElevation) {
         float bias = 0.0f;
         if (g_config.gameSkyExposure && Finite(sunElevation)) {
-            constexpr float kClearNoon = 219.0f / 255.0f + 93.0f / 255.0f;
             const float light = Luminance(s.sunlight) + Luminance(s.ambient);
-            if (Finite(light) && light > 1e-4f) {
-                const float day = (std::min)((std::max)(sunElevation / 10.0f, 0.0f), 1.0f);
-                bias = day * (std::min)((std::max)(g_config.gameSkyExposureStrength * std::log2(light / kClearNoon), -3.0f), 0.5f);
+            const float day = (std::min)((std::max)(sunElevation / 10.0f, 0.0f), 1.0f);
+            const float scale = ImageSpaceBridge::SunlightScale();
+            bias = day * ExposureStep::ByDay(light, g_config.gameSkyExposureStrength, scale);
+            static float s_loggedScale = NAN, s_loggedBias = NAN;
+            if (g_config.weatherLog && !(std::fabs(scale - s_loggedScale) < 1.0f && std::fabs(bias - s_loggedBias) < 0.25f)) {
+                s_loggedScale = scale;
+                s_loggedBias = bias;
+                _MESSAGE("FO4RemixPlugin: [GameSky] exposure %.2f stops (light %.2f, sunlight scale %.1f)", bias, light, scale);
             }
             bias += g_config.gameSkyTwilightExposure * TwilightLiftStops(sunElevation);
         }

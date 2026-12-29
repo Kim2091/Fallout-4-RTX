@@ -47,6 +47,7 @@ struct Setting {
 
     remixapi_HostSettingHandle handle = 0;
     double last = 0.0;       // value last applied (or registered)
+    bool userMenu = false;   // also shown in the runtime's simple menu, under Game Settings
 };
 
 std::mutex s_mutex;
@@ -297,6 +298,14 @@ void BuildTable() {
         "Decals without a glow map do not emit, nor do the stains and streaks on building walls. Needs Decal fix.");
     AddBool(M, "Materials", "DecalVertexAlpha", "Decal fix: vertex alpha", R, &c.decalVertexAlpha, true,
         "Vertex alpha fades decal edges. Needs Decal fix.");
+    AddBool(M, "Materials", "DecalSolidSurfaces", "Solid ground under decal flags", R, &c.decalSolidSurfaces, true,
+        "Some ground and building-base meshes carry the game's decal flag but are drawn fully solid (Diamond City's "
+        "market ground). They are kept as solid surfaces. Off = they are sent as decals and the ground under them "
+        "goes missing in the ray traced picture. Log: [Decal] solid surface.");
+    AddBool(M, "Materials", "SeparatePlates", "Keep thin plates in order", R, &c.separatePlates, true,
+        "Signs and sheet metal are two plates that face opposite ways and lie in almost the same plane. In places the back "
+        "lies a hair in front of the front, which shows as a black patch, or as the plain back over the front. The plates are "
+        "moved apart by about a millimetre. Off = they stay as in the game's files. Log: [Plates].");
     AddEnum(M, "Materials", "SpecMetalMode", "Spec metal mode", R, &c.specMetalMode, 1,
         kSpecMetalModes, 3,
         "Per-pixel metalness from the _s red (specular) channel. Needs Spec/gloss native.");
@@ -1114,6 +1123,9 @@ void BuildTable() {
     AddBool(Em, "Emissive", "GlowMapColor", "Glowing parts keep their colour", R, &c.glowMapColor, true,
         "Lamps, fungus and eyes glow in the colour the game gives them, such as the red bulbs in cages and the warm "
         "subway lamps. Off = the colour of their glow texture alone. Set when an object loads.");
+    AddBool(Em, "Emissive", "SkipFaintGlow", "Leave out glows too faint to see", R, &c.skipFaintGlow, true,
+        "Road signs, vultures and a few other things have a glow so weak that the game shows nothing of it. At night "
+        "the picture is brightened so much that it turned white. Off = they glow.");
     AddBool(Em, "Emissive", "GlowMapEngineEmit", "Glow maps: engine emit gate", R,
         &c.glowMapEngineEmit, true,
         "A glow map emits only when its material's emit colour is set (BGSM EmitEnabled), at the "
@@ -1367,6 +1379,9 @@ void BuildTable() {
         &c.gameSkySunlightGameCurve, false,
         "Overcast days get much less direct sun and evenings a much redder one, as strongly as in the game. Off = a "
         "milder change. The brightness of the picture was tuned with this off.");
+    AddFloat(Wx, "GameSky", "ExposureStrength", "Dull weather darkens the picture", L, &c.gameSkyExposureStrength,
+        2.0f, 0.0f, 4.0f, 0.05,
+        "How much darker overcast, rain and storms look than sunshine, by day. 0 = every weather equally bright.");
     AddBool(Wx, "GameSky", "ClosedInteriors", "No daylight in closed interiors", L, &c.gameSkyClosedInteriors, true,
         "Switches sun, moon and sky light off in interiors where the game shows no sky and no window is "
         "open. Without it, daylight leaks in through gaps in the walls, as on the Prydwen's decks.");
@@ -1590,7 +1605,8 @@ void BuildTable() {
         &c.mergeInstanceConjugate, false, "");
     AddBool(Pc, "Precombines", "MergeInstanceDrawCapture", "Merge instance draw capture", R,
         &c.mergeInstanceDrawCapture, true, "");
-    AddBool(Pc, "Precombines", "MergeTwoSided", "Merge two-sided", R, &c.mergeTwoSided, true, "");
+    AddBool(Pc, "Precombines", "MergeTwoSided", "Draw merged pieces from both sides", R, &c.mergeTwoSided, true,
+        "Off: only pieces whose material is two-sided in the game are.");
     AddBool(Pc, "Precombines", "MergeShareSubMeshes", "Share kit pieces across buildings", R,
         &c.mergeShareSubMeshes, false,
         "Let identical precombine pieces from different buildings share one mesh and one "
@@ -1648,6 +1664,7 @@ void BuildTable() {
         "The look of the trees, bushes and grass in the FO4RTX-Plants mod. Dead is closest to the game. Plants without "
         "a look of their own for a season keep the dead one. The plants load again when you change it, which takes a "
         "moment. Without that mod nothing changes. Log: [PlantLook].");
+    s_settings.back().userMenu = true;
     AddBool(Gt, "Foliage", "MeshOverrides", "Foliage: solid blade meshes", R,
         &c.foliageMeshOverrides, false,
         "Replace alpha-tested foliage cards with generated meshes from Data/FO4Remix/MeshOverrides "
@@ -1683,6 +1700,9 @@ void BuildTable() {
     AddBool(Rp, "Replacements", "LogAssetKeys", "Log asset keys", L, &c.logAssetKeys, false,
         "Log each new mesh, material and light key once with its name ([AssetKey] lines, at most "
         "20000 a session).");
+    AddBool(Rp, "Replacements", "SplitPlacedShapes", "Replacements in baked scenery", R, &c.splitPlacedShapes, true,
+        "Many plants are baked into larger pieces of scenery. This finds them there, so that a "
+        "Remix mod replaces them too. Off = baked plants of this kind keep the game's look.");
     AddBool(Gt, "Terrain", "BlendLayers", "Terrain: blend texture layers", R,
         &c.terrainBlendLayers, true,
         "Render each landscape quadrant's texture layers (up to four, blended by the "
@@ -2137,7 +2157,8 @@ void HostSettings::Register(HMODULE remixDll) {
                           : s.kind == Kind::Float ? REMIXAPI_HOST_SETTING_TYPE_FLOAT
                           : s.kind == Kind::Enum  ? REMIXAPI_HOST_SETTING_TYPE_ENUM
                                                   : REMIXAPI_HOST_SETTING_TYPE_ACTION;
-        info.flags        = s.apply == Apply::Restart ? REMIXAPI_HOST_SETTING_FLAG_REQUIRES_RESTART : 0u;
+        info.flags        = (s.apply == Apply::Restart ? REMIXAPI_HOST_SETTING_FLAG_REQUIRES_RESTART : 0u)
+                          | (s.userMenu ? REMIXAPI_HOST_SETTING_FLAG_USER_MENU : 0u);
         info.minValue     = s.lo;
         info.maxValue     = s.hi;
         info.step         = s.step;
